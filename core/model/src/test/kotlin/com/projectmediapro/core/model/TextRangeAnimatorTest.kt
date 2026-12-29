@@ -105,4 +105,29 @@ class TextRangeAnimatorTest {
         assertNull(decoded.rangeAnimator)
         assertEquals(TextFontFamily.SANS, decoded.fontFamily)
     }
+
+    @Test
+    fun `character tokenization keeps combining marks intact and ultra-short clips finish revealing`() {
+        val combining = "e\u0301a"
+        val tokens = TextRangeAnimatorEvaluator.tokenize(combining, TextAnimatorUnit.CHARACTER)
+        assertEquals(2, TextRangeAnimatorEvaluator.countAnimatedTokens(tokens))
+        assertEquals("e\u0301", combining.substring(tokens[0].startIndex, tokens[0].endIndex))
+        assertEquals("a", combining.substring(tokens[1].startIndex, tokens[1].endIndex))
+
+        val cfg = TextRangeAnimatorConfig(
+            preset = TextAnimatorPreset.POP_SCALE,
+            unit = TextAnimatorUnit.CHARACTER,
+            staggerMs = 400L,
+            elementDurationMs = 1500L,
+        )
+        val lastAtEnd = TextRangeAnimatorEvaluator.evaluateToken(
+            config = cfg,
+            animatedIndex = 239,
+            totalAnimatedTokens = 240,
+            elapsedMs = 1L,
+            clipDurationMs = 1L,
+        )
+        assertTrue("Last token must be visible at end of 1ms clip", lastAtEnd.isVisible)
+        assertEquals(1f, lastAtEnd.opacity, 1e-4f)
+    }
 }

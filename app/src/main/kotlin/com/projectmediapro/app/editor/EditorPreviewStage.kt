@@ -510,15 +510,20 @@ private fun PreviewDynamicLayers(
                     val borderFrac = style?.borderWidthFraction ?: 0f
                     val borderColor = if (style != null) Color(style.borderColorArgb.toInt()) else Color.White
 
+                    val handlesOwnTransform = overlay.morphShape != null || overlay.brushStroke != null
+                    val extraRot = if (handlesOwnTransform) 0f else overlay.rotationDegrees.toFloat()
+                    val flipX = if (!handlesOwnTransform && overlay.flipHorizontal) -1f else 1f
+                    val flipY = if (!handlesOwnTransform && overlay.flipVertical) -1f else 1f
+
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .offset { IntOffset(offsetXPx, offsetYPx) }
                             .width(boxW)
                             .graphicsLayer {
-                                scaleX = resolved.scale
-                                scaleY = resolved.scale
-                                rotationZ = effRotation
+                                scaleX = resolved.scale * flipX
+                                scaleY = resolved.scale * flipY
+                                rotationZ = effRotation + extraRot
                                 alpha = combinedOpacity
                             }
                             .then(
@@ -665,6 +670,7 @@ private fun PreviewDynamicLayers(
                                     overlayShape = overlayShape,
                                     borderWidthFraction = borderFrac,
                                     borderColor = borderColor,
+                                    crop = overlay.crop?.sanitized()?.takeUnless { it.isIdentity },
                                     blendMode = style?.blendMode ?: OverlayBlendMode.NORMAL,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
@@ -816,9 +822,10 @@ private fun PreviewDynamicLayers(
                     ) {
                         val activeRangeAnimator = style?.rangeAnimator?.takeIf { it.isActive }
                         if (activeRangeAnimator != null && style != null) {
-                            val textContent = textClip.textContent.orEmpty()
+                            val textContent = textClip.textContent.orEmpty().trim()
                             val rangeRenderer = remember { TextRangeCanvasRenderer() }
-                            val maxLayoutW = (stageWidthPx * widthFrac).roundToInt().coerceAtLeast(64)
+                            val horizPadPx = with(density) { 12.dp.toPx() }
+                            val maxLayoutW = (stageWidthPx * widthFrac - horizPadPx).roundToInt().coerceAtLeast(32)
                             val measuredHeightPx = remember(textContent, style, resolvedAndroidTypeface, textSizePx, maxLayoutW) {
                                 rangeRenderer.measureLayoutHeightPx(
                                     text = textContent,
@@ -1338,15 +1345,16 @@ private fun StaticOverlayImage(
     overlayShape: RoundedCornerShape,
     borderWidthFraction: Float,
     borderColor: Color,
+    crop: ClipCrop? = null,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
     modifier: Modifier = Modifier,
 ) {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = blendMode) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = path, key2 = crop, key3 = blendMode) {
         value = if (path.isNullOrBlank()) {
             null
         } else {
             withContext(Dispatchers.IO) {
-                decodeSampledBitmap(path, maxDimPx = 1024, blendMode = blendMode)
+                decodeSampledBitmap(path, maxDimPx = 1024, crop = crop, blendMode = blendMode)
             }
         }
     }

@@ -44,4 +44,12 @@ class MotionCurvesTest {
         val holdFrame = OverlayKeyframe(easing = KeyframeEasing.HOLD)
         assertEquals(0f, KeyframeInterpolator.evaluateSpeed(0.5f, holdFrame), 0.0001f)
     }
+
+    @Test fun basicCurveHelpersRejectNonFiniteInputs() {
+        assertEquals(0f, MotionCurves.smoothstep(Float.NaN), 0.0001f)
+        assertEquals(0f, MotionCurves.easeOutCubic(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(0f, MotionCurves.easeInCubic(Float.NEGATIVE_INFINITY), 0.0001f)
+        assertEquals(0f, MotionCurves.easeOutBack(Float.NaN), 0.0001f)
+        assertTrue(MotionCurves.easeOutBack(0.5f, Float.NaN).isFinite())
+    }
 }

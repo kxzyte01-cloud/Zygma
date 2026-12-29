@@ -27,7 +27,8 @@ data class AutoCutoutParams(
     val edgeChoke: Float = 0f,
     val inverted: Boolean = false,
     val frozenMattePath: String? = null,
-    val frozenMatteStamp: Long = 0L,
+    val frozenMatteRevision: Long = 0L,
+    val frozenMatteLastModifiedMs: Long = 0L,
 ) {
     val isActive: Boolean
         get() = enabled
@@ -49,7 +50,8 @@ data class AutoCutoutParams(
         },
         inverted = inverted,
         frozenMattePath = frozenMattePath?.trim()?.takeIf { it.isNotEmpty() },
-        frozenMatteStamp = frozenMatteStamp.coerceAtLeast(0L),
+        frozenMatteRevision = frozenMatteRevision.coerceAtLeast(0L),
+        frozenMatteLastModifiedMs = frozenMatteLastModifiedMs.coerceAtLeast(0L),
     )
 
     companion object {
@@ -58,7 +60,8 @@ data class AutoCutoutParams(
         fun fromConfig(
             config: AutoCutoutConfig?,
             frozenMattePath: String? = null,
-            frozenMatteStamp: Long = 0L,
+            frozenMatteRevision: Long = 0L,
+            frozenMatteLastModifiedMs: Long = 0L,
         ): AutoCutoutParams {
             if (config == null || !config.enabled) return DISABLED
             val safe = config.sanitized()
@@ -69,7 +72,8 @@ data class AutoCutoutParams(
                 edgeChoke = safe.edgeChoke,
                 inverted = safe.inverted,
                 frozenMattePath = frozenMattePath?.trim()?.takeIf { it.isNotEmpty() },
-                frozenMatteStamp = frozenMatteStamp.coerceAtLeast(0L),
+                frozenMatteRevision = frozenMatteRevision.coerceAtLeast(0L),
+                frozenMatteLastModifiedMs = frozenMatteLastModifiedMs.coerceAtLeast(0L),
             )
         }
     }
@@ -167,7 +171,8 @@ class AutoCutoutGlEffect(
         private var uploadedMaskVersion: Long = 0L
         private var lastDispatchNs: Long = 0L
         private var loadedFrozenPath: String? = null
-        private var loadedFrozenStamp: Long = -1L
+        private var loadedFrozenRevision: Long = -1L
+        private var loadedFrozenLastModifiedMs: Long = -1L
         private var hasFrozenMask: Boolean = false
         private val released = AtomicBoolean(false)
 
@@ -260,10 +265,15 @@ class AutoCutoutGlEffect(
             val modelReady = !usingFrozen && AutoCutoutRegistry.isModelAvailableFlow.value
             try {
                 if (usingFrozen && frozenPath != null) {
-                    if (loadedFrozenPath != frozenPath || loadedFrozenStamp != p.frozenMatteStamp) {
+                    if (
+                        loadedFrozenPath != frozenPath ||
+                        loadedFrozenRevision != p.frozenMatteRevision ||
+                        loadedFrozenLastModifiedMs != p.frozenMatteLastModifiedMs
+                    ) {
                         val matteBytes = FrozenMatteStore.loadMatte(frozenPath)
                         loadedFrozenPath = frozenPath
-                        loadedFrozenStamp = p.frozenMatteStamp
+                        loadedFrozenRevision = p.frozenMatteRevision
+                        loadedFrozenLastModifiedMs = p.frozenMatteLastModifiedMs
                         if (matteBytes != null) {
                             uploadMaskTexture(matteBytes)
                             hasFrozenMask = true
@@ -278,7 +288,8 @@ class AutoCutoutGlEffect(
                 } else {
                     if (loadedFrozenPath != null) {
                         loadedFrozenPath = null
-                        loadedFrozenStamp = -1L
+                        loadedFrozenRevision = -1L
+                        loadedFrozenLastModifiedMs = -1L
                         hasFrozenMask = false
                         hasValidMask = false
                         lastDispatchNs = 0L

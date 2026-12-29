@@ -107,6 +107,12 @@ internal fun ClipMaskSheet(
         mutableStateOf(initialCutout.rotoSeeds)
     }
     var rotoIncludeMode by remember(clip.id) { mutableStateOf(true) }
+    var unfrozenLocally by remember(clip.id) { mutableStateOf(false) }
+    LaunchedEffect(clip.visualEffects?.autoCutout?.frozenMatteUri) {
+        if (clip.visualEffects?.autoCutout?.frozenMatteUri == null) {
+            unfrozenLocally = false
+        }
+    }
     var rotoFrameBitmap by remember(clip.id) { mutableStateOf<Bitmap?>(null) }
     var rotoFrameRgba by remember(clip.id) { mutableStateOf<ByteArray?>(null) }
     var rotoOverlayBitmap by remember(clip.id) { mutableStateOf<Bitmap?>(null) }
@@ -401,6 +407,7 @@ internal fun ClipMaskSheet(
                     if (cutoutConfig.hasFrozenMatte) {
                         OutlinedButton(
                             onClick = {
+                                unfrozenLocally = true
                                 rotoSeeds = emptyList()
                                 cutoutConfig = cutoutConfig.copy(
                                     frozenMatteUri = null,
@@ -702,7 +709,7 @@ internal fun ClipMaskSheet(
                     val nextMask = draftStack.takeUnless { it.isIdentity }
                     if (showAutoCutout) {
                         val committedCutout = clip.visualEffects?.autoCutout?.sanitized()
-                        val mergedCutout = if (cutoutConfig.frozenMatteUri == null && committedCutout?.hasFrozenMatte == true && cutoutConfig.enabled) {
+                        val mergedCutout = if (!unfrozenLocally && cutoutConfig.frozenMatteUri == null && committedCutout?.hasFrozenMatte == true && cutoutConfig.enabled) {
                             cutoutConfig.copy(
                                 frozenMatteUri = committedCutout.frozenMatteUri,
                                 frozenMatteRevision = committedCutout.frozenMatteRevision,

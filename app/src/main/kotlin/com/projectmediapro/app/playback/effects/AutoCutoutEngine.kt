@@ -3,6 +3,7 @@ package com.projectmediapro.app.playback.effects
 import com.projectmediapro.feature.captions.SherpaNativeLock
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -225,6 +226,7 @@ class AutoCutoutEngine(
                 if (released.get()) return@withInferenceLock null
                 if (nativeHandle != 0L && loadedModelPath != targetPath) {
                     AutoCutoutNativeBridge.destroy(nativeHandle)
+                    activeSessionCount.decrementAndGet()
                     nativeHandle = 0L
                     loadedModelPath = null
                 }
@@ -234,6 +236,7 @@ class AutoCutoutEngine(
                     if (created <= 0L) return@withInferenceLock null
                     nativeHandle = created
                     loadedModelPath = targetPath
+                    activeSessionCount.incrementAndGet()
                 }
                 val mask = AutoCutoutNativeBridge.segmentRgba320(nativeHandle, rgbaBytes)
                 if (mask != null && mask.size == AutoCutoutMath.PIXEL_COUNT) mask else null
@@ -246,6 +249,7 @@ class AutoCutoutEngine(
         synchronized(lock) {
             if (nativeHandle != 0L) {
                 AutoCutoutNativeBridge.destroy(nativeHandle)
+                activeSessionCount.decrementAndGet()
                 nativeHandle = 0L
                 loadedModelPath = null
             }
@@ -256,9 +260,14 @@ class AutoCutoutEngine(
         synchronized(lock) {
             if (nativeHandle != 0L) {
                 AutoCutoutNativeBridge.destroy(nativeHandle)
+                activeSessionCount.decrementAndGet()
                 nativeHandle = 0L
                 loadedModelPath = null
             }
         }
+    }
+
+    companion object {
+        val activeSessionCount: AtomicInteger = AtomicInteger(0)
     }
 }

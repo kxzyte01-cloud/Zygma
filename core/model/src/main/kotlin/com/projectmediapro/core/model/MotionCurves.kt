@@ -10,24 +10,29 @@ import kotlin.math.sqrt
 
 object MotionCurves {
     fun smoothstep(t: Float): Float {
+        if (!t.isFinite()) return 0f
         val x = t.coerceIn(0f, 1f)
         return x * x * (3f - 2f * x)
     }
 
     fun easeOutCubic(t: Float): Float {
+        if (!t.isFinite()) return 0f
         val inv = 1f - t.coerceIn(0f, 1f)
         return 1f - inv * inv * inv
     }
 
     fun easeInCubic(t: Float): Float {
+        if (!t.isFinite()) return 0f
         val x = t.coerceIn(0f, 1f)
         return x * x * x
     }
 
     fun easeOutBack(t: Float, overshoot: Float = 1.70158f): Float {
+        if (!t.isFinite()) return 0f
+        val safeOvershoot = if (overshoot.isFinite()) overshoot else 1.70158f
         val x = t.coerceIn(0f, 1f) - 1f
-        val c3 = overshoot + 1f
-        return 1f + c3 * x * x * x + overshoot * x * x
+        val c3 = safeOvershoot + 1f
+        return 1f + c3 * x * x * x + safeOvershoot * x * x
     }
 
     fun cubicBezier(t: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {

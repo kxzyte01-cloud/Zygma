@@ -2,6 +2,7 @@ package com.projectmediapro.app.playback.effects
 
 import com.projectmediapro.core.model.AutoCutoutConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,5 +94,24 @@ class AutoCutoutMathAndShaderTest {
             "Downsample shader must flip Y for upright U-2-Netp input",
             AutoCutoutGlEffect.DOWNSAMPLE_FRAGMENT_SHADER.contains("1.0 - vTexCoord.y"),
         )
+    }
+
+    @Test
+    fun frozenMatteStructuredKeyAvoidsXorTimestampCollision() {
+        val cfg = AutoCutoutConfig(enabled = true, frozenMatteUri = "p1/c1_roto.zmat")
+        val a = AutoCutoutParams.fromConfig(
+            config = cfg,
+            frozenMattePath = "/tmp/c1_roto.zmat",
+            frozenMatteRevision = 0L,
+            frozenMatteLastModifiedMs = 1_798_560_000_000L,
+        )
+        val b = AutoCutoutParams.fromConfig(
+            config = cfg,
+            frozenMattePath = "/tmp/c1_roto.zmat",
+            frozenMatteRevision = 1L,
+            frozenMatteLastModifiedMs = 1_798_561_048_576L,
+        )
+        assertTrue("Distinct revision/timestamp must not collide", a != b)
+        assertNull(AutoCutoutConfig(frozenMatteUri = "proj\\secret").sanitized().frozenMatteUri)
     }
 }

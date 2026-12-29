@@ -377,6 +377,8 @@ internal fun ClipEffectsSheet(
             bevelSizePx = lsBevelSize,
             bevelAngleDeg = lsBevelAngle,
             bevelStrength = lsBevelStrength,
+            bevelHighlightColorArgb = initLayerStyle.bevelHighlightColorArgb,
+            bevelShadowColorArgb = initLayerStyle.bevelShadowColorArgb,
         ).sanitized().takeUnless { it.isIdentity },
         trackMatte = TrackMatteConfig(
             mode = tmMode,
@@ -833,7 +835,13 @@ internal fun ClipEffectsSheet(
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     // Progressive Disclosure: Rare GPU Effects (Raindrop Glass, Glow/Bloom, 4-Point CornerPin)
-                    val activeAdvCount = (if (depthBlurEnabled) 1 else 0) + (if (rainEnabled) 1 else 0) + (if (glowEnabled) 1 else 0) + (if (cpEnabled) 1 else 0)
+                    val activeAdvCount = (if (depthBlurEnabled) 1 else 0) +
+                        (if (rainEnabled) 1 else 0) +
+                        (if (glowEnabled) 1 else 0) +
+                        (if (cpEnabled) 1 else 0) +
+                        (if (layerStyleEnabled) 1 else 0) +
+                        (if (tmMode != TrackMatteMode.NONE) 1 else 0) +
+                        (if (faceBlurEnabled && activeSampleCount > 0) 1 else 0)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),

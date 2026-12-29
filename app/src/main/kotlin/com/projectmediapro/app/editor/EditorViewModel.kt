@@ -322,10 +322,13 @@ class EditorViewModel(
             is EditorEvent.RequestRemoveClip -> {
                 store.updateLoaded { it.copy(pendingRemoveClipId = event.clipId) }
             }
-            EditorEvent.ConfirmRemoveClip -> launchSerial {
-                val clipId = store.loadedOrNull?.pendingRemoveClipId ?: return@launchSerial
-                store.updateLoaded { it.copy(pendingRemoveClipId = null) }
-                timelineCoordinator.removeClip(clipId)
+            EditorEvent.ConfirmRemoveClip -> {
+                rotoFreezeJob?.cancel()
+                launchSerial {
+                    val clipId = store.loadedOrNull?.pendingRemoveClipId ?: return@launchSerial
+                    store.updateLoaded { it.copy(pendingRemoveClipId = null) }
+                    timelineCoordinator.removeClip(clipId)
+                }
             }
             EditorEvent.CancelRemoveClip -> {
                 store.updateLoaded { it.copy(pendingRemoveClipId = null) }
@@ -386,8 +389,11 @@ class EditorViewModel(
             is EditorEvent.ApplyClipMask -> launchSerial {
                 timelineCoordinator.applyClipMask(event.mask)
             }
-            is EditorEvent.ApplyClipMaskAndAutoCutout -> launchSerial {
-                timelineCoordinator.applyClipMaskAndAutoCutout(event.mask, event.autoCutout)
+            is EditorEvent.ApplyClipMaskAndAutoCutout -> {
+                rotoFreezeJob?.cancel()
+                launchSerial {
+                    timelineCoordinator.applyClipMaskAndAutoCutout(event.mask, event.autoCutout)
+                }
             }
             is EditorEvent.FreezeRotoMatte -> {
                 rotoFreezeJob?.cancel()
@@ -409,8 +415,11 @@ class EditorViewModel(
                     }
                 }
             }
-            EditorEvent.ClearFrozenMatte -> launchSerial {
-                mediaCoordinator.clearSelectedClipFrozenMatte()
+            EditorEvent.ClearFrozenMatte -> {
+                rotoFreezeJob?.cancel()
+                launchSerial {
+                    mediaCoordinator.clearSelectedClipFrozenMatte()
+                }
             }
             is EditorEvent.ScanClipFaceTrack -> {
                 faceScanJob?.cancel()
@@ -723,6 +732,8 @@ class EditorViewModel(
         unregisterCacheTrimmer?.invoke()
         unregisterCacheTrimmer = null
         captionJob?.cancel()
+        rotoFreezeJob?.cancel()
+        faceScanJob?.cancel()
         exportCoordinator.cancelExport()
         mediaCoordinator.cancelSilenceScan()
         playback.release()

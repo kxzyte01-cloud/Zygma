@@ -497,7 +497,8 @@ class Media3VideoExporter(
                     AutoCutoutParams.fromConfig(
                         config = cfg,
                         frozenMattePath = frozenFile?.absolutePath,
-                        frozenMatteStamp = ((cfg?.frozenMatteRevision ?: 0L) shl 20) xor (frozenFile?.lastModified() ?: 0L),
+                        frozenMatteRevision = cfg?.frozenMatteRevision ?: 0L,
+                        frozenMatteLastModifiedMs = frozenFile?.lastModified() ?: 0L,
                     ),
                 )
             }

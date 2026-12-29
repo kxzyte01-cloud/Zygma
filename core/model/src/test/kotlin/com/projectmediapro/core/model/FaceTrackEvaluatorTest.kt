@@ -111,4 +111,58 @@ class FaceTrackEvaluatorTest {
         assertEquals(fx.faceTrack, rt.faceTrack)
         assertTrue(rt.hasActiveFaceBlur)
     }
+
+    @Test
+    fun `applyParentLink returns base outside parent clip window and deduplicates timestamps`() {
+        val dedup = FaceTrackConfig(
+            samples = listOf(
+                FaceTrackSample(1000L, 0.2f, 0.5f, 0.1f, 0.1f, confidence = 0.4f),
+                FaceTrackSample(1000L, 0.8f, 0.5f, 0.1f, 0.1f, confidence = 0.9f),
+            ),
+        ).sanitized()
+        assertEquals(1, dedup.samples.size)
+        assertEquals(0.8f, dedup.samples.first().centerX, 1e-4f)
+
+        val videoClip = Clip(
+            id = "v1",
+            mediaUri = "v1.mp4",
+            startTimeMs = 0L,
+            durationMs = 2000L,
+            sourceDurationMs = 2000L,
+            trimStartMs = 0L,
+            trimEndMs = 2000L,
+            visualEffects = ClipVisualEffects(
+                faceTrack = FaceTrackConfig(
+                    samples = listOf(
+                        FaceTrackSample(0L, 0.3f, 0.4f, 0.1f, 0.12f),
+                        FaceTrackSample(2000L, 0.7f, 0.6f, 0.2f, 0.24f),
+                    ),
+                ),
+            ),
+        )
+        val overlay = Clip(
+            id = "ov1",
+            mediaUri = "",
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            parentLink = LayerParentLink(parentClipId = "v1", mode = ParentLinkMode.FACE_LOCK),
+        )
+        val project = Project(
+            id = "p1",
+            title = "Test",
+            tracks = listOf(
+                Track(id = "t_v", type = TrackType.VIDEO, clips = listOf(videoClip)),
+                Track(id = "t_o", type = TrackType.OVERLAY, clips = listOf(overlay)),
+            ),
+        )
+        val base = ResolvedOverlayTransform(centerX = 0.5f, centerY = 0.5f, scale = 1.0f, rotationDegrees = 0f, opacity = 1f)
+        val afterWindow = FaceTrackEvaluator.applyParentLink(project, overlay, timelineMs = 3500L, base = base)
+        assertEquals(base, afterWindow)
+
+        val spedUp = ClipTransformEngine.setSpeed(project, "v1", speed = 2.0f)
+        val spedClip = spedUp.findClipLocation("v1")?.clip
+        val spedSamples = spedClip?.visualEffects?.faceTrack?.samples.orEmpty()
+        assertEquals(2, spedSamples.size)
+        assertEquals(1000L, spedSamples.last().timeMs)
+    }
 }

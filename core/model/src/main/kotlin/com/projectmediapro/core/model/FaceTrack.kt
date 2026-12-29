@@ -65,12 +65,15 @@ data class FaceTrackConfig(
         get() = samples.isEmpty()
 
     fun sanitized(): FaceTrackConfig {
-        val cleanSamples = samples
-            .asSequence()
-            .take(MAX_SAMPLES)
-            .map { it.sanitized() }
-            .sortedBy { it.timeMs }
-            .toList()
+        val dedupedByTime = LinkedHashMap<Long, FaceTrackSample>()
+        for (raw in samples.asSequence().take(MAX_SAMPLES)) {
+            val clean = raw.sanitized()
+            val prev = dedupedByTime[clean.timeMs]
+            if (prev == null || clean.confidence > prev.confidence) {
+                dedupedByTime[clean.timeMs] = clean
+            }
+        }
+        val cleanSamples = dedupedByTime.values.sortedBy { it.timeMs }
         return FaceTrackConfig(
             samples = cleanSamples,
             autoBlurEnabled = autoBlurEnabled && cleanSamples.isNotEmpty(),
@@ -251,16 +254,22 @@ object FaceTrackEvaluator {
         val link = overlayClip.parentLink?.sanitized() ?: return base
         if (!link.isActive || link.mode != ParentLinkMode.FACE_LOCK) return base
         val (parentClip, parentStartMs) = findMainVideoClipWindow(project, link.parentClipId) ?: return base
-        val faceTrack = parentClip.visualEffects?.faceTrack?.sanitized() ?: return base
-        if (!faceTrack.hasSamples) return base
+        val rawFaceTrack = parentClip.visualEffects?.faceTrack ?: return base
+        val samples = if (isSortedAndBounded(rawFaceTrack.samples)) {
+            rawFaceTrack.samples
+        } else {
+            rawFaceTrack.sanitized().samples
+        }
+        if (samples.isEmpty()) return base
 
         val parentDurMs = TimelineSanitizer.effectiveDurationMs(parentClip).coerceAtLeast(1L)
+        if (timelineMs < parentStartMs || timelineMs > parentStartMs + parentDurMs) return base
         val curLocalMs = (timelineMs - parentStartMs).coerceIn(0L, parentDurMs)
         val anchorTimelineMs = if (link.anchorTimeMs > 0L) link.anchorTimeMs else overlayClip.startTimeMs.coerceAtLeast(parentStartMs)
         val anchorLocalMs = (anchorTimelineMs - parentStartMs).coerceIn(0L, parentDurMs)
 
-        val anchorSample = sampleAt(faceTrack.samples, anchorLocalMs) ?: faceTrack.samples.first()
-        val curSample = sampleAt(faceTrack.samples, curLocalMs) ?: return base
+        val anchorSample = sampleAt(samples, anchorLocalMs) ?: samples.first()
+        val curSample = sampleAt(samples, curLocalMs) ?: return base
 
         val dx = if (link.followPosition) curSample.centerX - anchorSample.centerX else 0f
         val dy = if (link.followPosition) curSample.centerY - anchorSample.centerY else 0f
@@ -275,6 +284,19 @@ object FaceTrackEvaluator {
             centerY = (base.centerY + dy).coerceIn(0f, 1f),
             scale = (base.scale * scaleRatio).coerceIn(OverlayKeyframe.MIN_SCALE, OverlayKeyframe.MAX_SCALE),
         )
+    }
+
+    private fun isSortedAndBounded(samples: List<FaceTrackSample>): Boolean {
+        if (samples.isEmpty() || samples.size > FaceTrackConfig.MAX_SAMPLES) return false
+        var prevTime = -1L
+        for (s in samples) {
+            if (s.timeMs < 0L || s.timeMs <= prevTime) return false
+            if (!s.centerX.isFinite() || !s.centerY.isFinite() || !s.radiusX.isFinite() || !s.radiusY.isFinite()) {
+                return false
+            }
+            prevTime = s.timeMs
+        }
+        return true
     }
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t

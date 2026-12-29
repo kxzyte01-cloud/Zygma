@@ -57,11 +57,8 @@ object FrozenMatteStore {
             temp.writeBytes(encoded)
             // POSIX rename(2) atomically replaces target on the same filesystem without a delete gap.
             if (!temp.renameTo(target)) {
-                if (target.exists()) target.delete()
-                if (!temp.renameTo(target)) {
-                    target.writeBytes(encoded)
-                    temp.delete()
-                }
+                temp.delete()
+                return null
             }
             rel
         } catch (_: IOException) {

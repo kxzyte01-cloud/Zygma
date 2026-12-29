@@ -973,7 +973,10 @@ class EditorMediaCoordinator(
             ) ?: return@withContext null
             val (bmp, rgba) = extracted
             try {
-                val u2netPrior = if (AutoCutoutRegistry.currentModelFile() != null) {
+                val hasForegroundSeeds = cleanSeeds.any { it.foreground }
+                val canSpawnTempOnnx = AutoCutoutRegistry.currentModelFile() != null &&
+                    (!hasForegroundSeeds || AutoCutoutEngine.activeSessionCount.get() == 0)
+                val u2netPrior = if (canSpawnTempOnnx) {
                     val tempEngine = AutoCutoutEngine()
                     try {
                         tempEngine.segmentRgba320(rgba)
@@ -983,10 +986,13 @@ class EditorMediaCoordinator(
                 } else {
                     null
                 }
-                val matte = if (cleanSeeds.any { it.foreground }) {
+                val matte = if (hasForegroundSeeds) {
                     RotoMatteEngine.segmentFromRgba320(rgba, cleanSeeds, u2netPrior)
                 } else {
                     u2netPrior ?: return@withContext null
+                }
+                if (store.loadedOrNull?.project?.findClipLocation(clip.id) == null) {
+                    return@withContext null
                 }
                 FrozenMatteStore.saveMatte(mediaStorage, projectId, clip.id, matte)
             } finally {
@@ -1009,6 +1015,7 @@ class EditorMediaCoordinator(
         edgeChoke: Float = 0f,
         inverted: Boolean = false,
     ) {
+        var committed = false
         store.transition(undoable = true) { project ->
             val currentClip = project.findClipLocation(clipId)?.clip ?: return@transition null
             val existingFx = currentClip.visualEffects ?: ClipVisualEffects()
@@ -1024,7 +1031,12 @@ class EditorMediaCoordinator(
             ).sanitized()
             val nextFx = existingFx.copy(autoCutout = nextCutout).sanitized()
             val updated = ClipTransformEngine.setVisualEffects(project, clipId, nextFx)
-            updated.takeIf { it != project }
+            updated.takeIf { it != project }?.also { committed = true }
+        }
+        if (!committed) {
+            withContext(ioDispatcher) {
+                mediaStorage.resolve(frozenUri)?.delete()
+            }
         }
     }
 

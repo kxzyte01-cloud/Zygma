@@ -887,7 +887,7 @@ data class AutoCutoutConfig(
         edgeFeather = cleanFinite(edgeFeather, DEFAULT_EDGE_FEATHER).coerceIn(0f, MAX_EDGE_FEATHER),
         edgeChoke = cleanFinite(edgeChoke, 0f).coerceIn(MIN_EDGE_CHOKE, MAX_EDGE_CHOKE),
         inverted = inverted,
-        frozenMatteUri = frozenMatteUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("..") && !it.startsWith("/") },
+        frozenMatteUri = frozenMatteUri?.trim()?.takeIf { it.isNotEmpty() && !it.contains("..") && !it.startsWith("/") && !it.contains('\\') },
         frozenMatteRevision = frozenMatteRevision.coerceAtLeast(0L),
         rotoSeeds = rotoSeeds.take(MAX_ROTO_SEEDS).map { it.sanitized() },
     )

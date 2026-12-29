@@ -50,11 +50,14 @@ class TextRangeCanvasRenderer {
         strokeJoin = Paint.Join.ROUND
     }
 
-    private var cachedLayoutKey: LayoutCacheKey? = null
-    private var cachedLayout: StaticLayout? = null
-    private var cachedTokenKey: TokenCacheKey? = null
-    private var cachedTokens: List<TextAnimatorToken> = emptyList()
-    private var cachedTotalAnimated: Int = 0
+    private val layoutCache = object : LinkedHashMap<LayoutCacheKey, StaticLayout>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LayoutCacheKey, StaticLayout>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+    private val tokenCache = object : LinkedHashMap<TokenCacheKey, Pair<List<TextAnimatorToken>, Int>>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TokenCacheKey, Pair<List<TextAnimatorToken>, Int>>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
 
     /**
      * Measures the wrapped [StaticLayout] height in pixels for [text] at [textSizePx]
@@ -152,10 +155,15 @@ class TextRangeCanvasRenderer {
                 if (!tf.isVisible) continue
 
                 val x0 = layout.getPrimaryHorizontal(segStart)
+                val x1 = layout.getPrimaryHorizontal(segEnd)
                 val segWidth = fillPaint.measureText(text, segStart, segEnd)
-                val drawX = leftPx + x0
+                val drawX = leftPx + if (layout.isRtlCharAt(segStart)) min(x0, x1) else x0
                 val drawY = topPx + baseline
-                val pivotX = drawX + segWidth * 0.5f
+                val pivotX = if (layout.isRtlCharAt(segStart)) {
+                    leftPx + (x0 + x1) * 0.5f
+                } else {
+                    drawX + segWidth * 0.5f
+                }
                 val pivotY = topPx + lineCenterY
 
                 val effAlphaNorm = (baseAlphaNorm * tf.opacity).coerceIn(0f, 1f)
@@ -212,12 +220,10 @@ class TextRangeCanvasRenderer {
             textSizePx = textSizePx,
             maxWidthPx = maxWidthPx,
         )
-        val existing = cachedLayout
-        if (existing != null && cachedLayoutKey == key) return existing
+        layoutCache[key]?.let { return it }
         configureBasePaint(fillPaint, style, typeface, textSizePx)
         val built = buildStaticLayout(text, fillPaint, style.alignment, maxWidthPx)
-        cachedLayoutKey = key
-        cachedLayout = built
+        layoutCache[key] = built
         return built
     }
 
@@ -226,13 +232,16 @@ class TextRangeCanvasRenderer {
         unit: TextAnimatorUnit,
     ): Pair<List<TextAnimatorToken>, Int> {
         val key = TokenCacheKey(text = text, unit = unit)
-        if (cachedTokenKey == key) return cachedTokens to cachedTotalAnimated
+        tokenCache[key]?.let { return it }
         val built = TextRangeAnimatorEvaluator.tokenize(text, unit)
         val count = TextRangeAnimatorEvaluator.countAnimatedTokens(built)
-        cachedTokenKey = key
-        cachedTokens = built
-        cachedTotalAnimated = count
-        return built to count
+        val entry = built to count
+        tokenCache[key] = entry
+        return entry
+    }
+
+    companion object {
+        private const val MAX_CACHE_ENTRIES: Int = 8
     }
 
     private fun configureBasePaint(

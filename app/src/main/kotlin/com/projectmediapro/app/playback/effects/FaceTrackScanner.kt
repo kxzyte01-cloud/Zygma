@@ -88,7 +88,7 @@ object FaceTrackScanner {
                 val decoded = extractScaledFrame(retriever, sourceMs * 1_000L, targetW, targetH) ?: continue
                 var rgb565: Bitmap? = null
                 try {
-                    rgb565 = toEvenWidthRgb565(decoded)
+                    rgb565 = toEvenWidthRgb565(decoded) ?: continue
                     val w = rgb565.width
                     val h = rgb565.height
                     if (w < 2 || h < 2) continue
@@ -141,6 +141,8 @@ object FaceTrackScanner {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: RuntimeException) {
+            return@withContext emptyList()
         } finally {
             runCatching { retriever.release() }
         }
@@ -189,7 +191,7 @@ object FaceTrackScanner {
         null
     }
 
-    private fun toEvenWidthRgb565(src: Bitmap): Bitmap {
+    private fun toEvenWidthRgb565(src: Bitmap): Bitmap? {
         val evenW = (src.width and 1.inv()).coerceAtLeast(2)
         val h = src.height.coerceAtLeast(2)
         if (src.config == Bitmap.Config.RGB_565 && src.width == evenW) {
@@ -203,6 +205,6 @@ object FaceTrackScanner {
         if (resized.config == Bitmap.Config.RGB_565) return resized
         val converted = resized.copy(Bitmap.Config.RGB_565, false)
         if (resized !== src && !resized.isRecycled) resized.recycle()
-        return converted ?: src
+        return converted
     }
 }

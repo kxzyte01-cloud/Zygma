@@ -15,8 +15,24 @@ object ClipTransformEngine {
             val sourceSpanMs = TimelineSanitizer.effectiveSourceSpanMs(clip)
             val trimStartMs = TimelineSanitizer.effectiveTrimStartMs(clip)
             val trimEndMs = TimelineSanitizer.effectiveTrimEndMs(clip)
+            val oldDurationMs = TimelineSanitizer.effectiveDurationMs(clip).coerceAtLeast(1L)
             val newDurationMs = SpeedRampEvaluator.scaledDurationMs(sourceSpanMs, safeSpeed, speedRamp)
-            val updatedEffects = clip.visualEffects?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
+            val rescaledEffects = clip.visualEffects?.let { fx ->
+                val ft = fx.faceTrack
+                if (ft != null && ft.hasSamples && oldDurationMs != newDurationMs) {
+                    val ratio = newDurationMs.toDouble() / oldDurationMs.toDouble()
+                    val rescaledSamples = ft.samples.map { s ->
+                        val mappedTime = kotlin.math.round(s.timeMs.toDouble() * ratio)
+                            .toLong()
+                            .coerceIn(0L, newDurationMs)
+                        s.copy(timeMs = mappedTime)
+                    }
+                    fx.copy(faceTrack = ft.copy(samples = rescaledSamples).sanitized())
+                } else {
+                    fx
+                }
+            }
+            val updatedEffects = rescaledEffects?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
             val updatedAnimation = clip.animation?.sanitized(newDurationMs)?.takeUnless { it.isIdentity }
             if (clip.playbackSpeed == safeSpeed && clip.speedRamp == speedRamp && clip.preservePitch == preservePitch && clip.durationMs == newDurationMs && clip.visualEffects == updatedEffects && clip.animation == updatedAnimation) return@modifyClipTrack null
             clips.toMutableList().apply {

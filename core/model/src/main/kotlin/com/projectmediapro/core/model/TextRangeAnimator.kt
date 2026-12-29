@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sin
+import java.text.BreakIterator
 import kotlinx.serialization.Serializable
 
 /** Granularity unit for per-range kinetic text animation. */
@@ -141,9 +142,10 @@ object TextRangeAnimatorEvaluator {
                 }
                 TextAnimatorUnit.CHARACTER -> {
                     val start = i
-                    // Keep surrogate pairs (emoji / supplementary planes) intact as one character token.
-                    val step = if (Character.isHighSurrogate(ch) && i + 1 < n && Character.isLowSurrogate(text[i + 1])) 2 else 1
-                    i += step
+                    val iter = BreakIterator.getCharacterInstance()
+                    iter.setText(text)
+                    val nextBoundary = iter.following(start)
+                    i = if (nextBoundary != BreakIterator.DONE && nextBoundary > start) nextBoundary else (start + 1)
                     out.add(TextAnimatorToken(startIndex = start, endIndex = i, animatedIndex = animIdx))
                     animIdx++
                 }
@@ -201,13 +203,16 @@ object TextRangeAnimatorEvaluator {
         // so short text clips always finish revealing before disappearing (no overrun floor).
         val requestedTotalMs = maxRank * safe.staggerMs.toDouble() + safe.elementDurationMs.toDouble()
         val timeScale = if (clipDurationMs > 0L && requestedTotalMs > clipDurationMs.toDouble()) {
-            (clipDurationMs.toDouble() / requestedTotalMs).coerceIn(0.0001, 1.0)
+            (clipDurationMs.toDouble() / requestedTotalMs).coerceIn(0.0, 1.0)
         } else {
             1.0
         }
 
         val effectiveStaggerMs = safe.staggerMs.toDouble() * timeScale
-        val effectiveDurMs = (safe.elementDurationMs.toDouble() * timeScale).coerceAtLeast(1.0)
+        val maxDurMs = if (clipDurationMs > 0L) clipDurationMs.toDouble() else safe.elementDurationMs.toDouble()
+        val effectiveDurMs = (safe.elementDurationMs.toDouble() * timeScale)
+            .coerceAtMost(maxDurMs)
+            .coerceAtLeast(0.001)
         val tokenStartMs = rank * effectiveStaggerMs
 
         if (safe.preset == TextAnimatorPreset.WAVE_BOUNCE) {
