@@ -229,4 +229,17 @@
     <string name="editor_roto_freeze_matte">Freeze Matte</string>
     <string name="editor_roto_unfreeze">Unfreeze</string>
     <string name="editor_roto_tap_hint">Tap the object you want to keep; switch to Exclude to remove background.</string>
+    <!-- Pass F: 1-Tap Offline Auto-Edit -->
+    <string name="editor_auto_edit_title">1-Tap Auto-Edit</string>
+    <string name="editor_auto_edit_subtitle">100% offline vibe pacing, transitions, look, and audio polish</string>
+    <string name="editor_auto_edit_sync_beats">Sync cuts to beat markers</string>
+    <string name="editor_auto_edit_no_beats_hint">Add beat markers in Beats first to snap cuts to music</string>
+    <string name="editor_auto_edit_smart_pacing">Smart center-action pacing trim</string>
+    <string name="editor_auto_edit_transitions">Alternating seam transitions</string>
+    <string name="editor_auto_edit_color_look">Vibe color grade &amp; still motion</string>
+    <string name="editor_auto_edit_audio_polish">Intro &amp; outro audio fades</string>
+    <string name="editor_auto_edit_caption_motion">Style text overlays with motion</string>
+    <string name="editor_auto_edit_empty_hint">Add at least one video or image clip to run Auto-Edit.</string>
+    <string name="editor_auto_edit_apply">Apply Auto-Edit</string>
+    <string name="editor_auto_edit_cancel">Cancel</string>
 </resources>

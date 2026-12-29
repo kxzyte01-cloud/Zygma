@@ -180,6 +180,7 @@ object BeatSyncEngine {
         if (newStart >= currentEnd || currentEnd - newStart < TimelineSanitizer.MIN_CLIP_DURATION_MS) return null
         val newTimelineMs = SpeedRampEvaluator.scaledDurationMs(currentEnd - newStart, clip.playbackSpeed, clip.speedRamp)
         if (newTimelineMs < TimelineSanitizer.MIN_CLIP_DURATION_MS) return null
-        return clip.copy(durationMs = newTimelineMs, trimStartMs = newStart, sourceDurationMs = sourceDurationMs, visualEffects = clip.visualEffects?.sanitized(newTimelineMs)?.takeUnless { it.isIdentity })
+        val shiftedFx = AutoEditEngine.shiftFaceTrackSamples(clip.visualEffects, trimMs, newTimelineMs)
+        return clip.copy(durationMs = newTimelineMs, trimStartMs = newStart, sourceDurationMs = sourceDurationMs, visualEffects = shiftedFx)
     }
 }

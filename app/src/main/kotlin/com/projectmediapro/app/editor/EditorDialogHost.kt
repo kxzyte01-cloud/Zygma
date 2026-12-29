@@ -123,7 +123,7 @@ fun EditorDialogHost(
         is EditorDialog.TextEdit -> dialog.clipId
         is EditorDialog.MorphShapeEdit -> dialog.clipId
         is EditorDialog.BrushStrokeEdit -> dialog.clipId
-        EditorDialog.Beats, EditorDialog.Voiceover, EditorDialog.ExportQuality,
+        EditorDialog.Beats, EditorDialog.AutoEdit, EditorDialog.Voiceover, EditorDialog.ExportQuality,
         EditorDialog.Canvas, EditorDialog.Captions, EditorDialog.NewsStudio -> null
     }
     val resolvedClip: Clip? = requiredClipId?.let { loaded.clipFor(it) }
@@ -136,7 +136,7 @@ fun EditorDialogHost(
         return
     }
     val modalHeightFraction = when (dialog) {
-        is EditorDialog.Volume, EditorDialog.Voiceover -> 0.78f
+        is EditorDialog.Volume, EditorDialog.Voiceover, EditorDialog.AutoEdit -> 0.78f
         else -> 0.48f
     }
     val maxModalHeightDp = (LocalConfiguration.current.screenHeightDp * modalHeightFraction).dp.coerceAtLeast(280.dp)
@@ -246,6 +246,14 @@ private fun EditorDialogContent(
                 loaded = loaded,
                 playheadFlow = playheadFlow,
                 onEvent = onEvent,
+                onDismiss = dismiss,
+            )
+            EditorDialog.AutoEdit -> AutoEditSheet(
+                project = loaded.project,
+                onApply = { options ->
+                    onEvent(EditorEvent.ApplyAutoEdit(options))
+                    dismiss()
+                },
                 onDismiss = dismiss,
             )
             is EditorDialog.ChromaKey -> ChromaKeySheet(

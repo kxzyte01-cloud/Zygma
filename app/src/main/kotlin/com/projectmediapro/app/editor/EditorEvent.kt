@@ -4,6 +4,7 @@ import com.projectmediapro.core.model.SilenceDetectionMode
 
 
 import com.projectmediapro.core.model.AudioEnhanceConfig
+import com.projectmediapro.core.model.AutoEditOptions
 import com.projectmediapro.core.model.BeatDetectionMode
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatSensitivity
@@ -92,6 +93,8 @@ sealed interface EditorEvent {
     data object OpenCaptions : EditorEvent
     data object OpenNewsStudio : EditorEvent
     data object OpenBeats : EditorEvent
+    data object OpenAutoEdit : EditorEvent
+    data class ApplyAutoEdit(val options: AutoEditOptions) : EditorEvent
     data object OpenSilenceCut : EditorEvent
     data object OpenCanvas : EditorEvent
     data object OpenVoiceover : EditorEvent

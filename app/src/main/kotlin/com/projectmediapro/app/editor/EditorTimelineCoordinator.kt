@@ -5,6 +5,8 @@ import com.projectmediapro.core.model.AudioEnhanceConfig
 import com.projectmediapro.core.model.AudioTrackEngine
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatMarker
+import com.projectmediapro.core.model.AutoEditEngine
+import com.projectmediapro.core.model.AutoEditOptions
 import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.CanvasAspect
 import com.projectmediapro.core.model.CanvasBackground
@@ -671,6 +673,12 @@ class EditorTimelineCoordinator(
         store.transition(undoable = true) { project ->
             val updated = BeatSyncEngine.snapCutsToBeats(project)
             updated.takeIf { it != project }
+        }
+
+    suspend fun applyAutoEdit(options: AutoEditOptions): EditorEditOutcome =
+        store.transition(undoable = true) { project ->
+            val result = AutoEditEngine.apply(project, options, idProvider)
+            result.project.takeIf { it != project }
         }
 
     suspend fun toggleSoundReactive(enabled: Boolean): EditorEditOutcome =

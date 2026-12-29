@@ -29,6 +29,7 @@ sealed interface EditorDialog {
     data object Captions : EditorDialog
     data object NewsStudio : EditorDialog
     data object Beats : EditorDialog
+    data object AutoEdit : EditorDialog
     data object Canvas : EditorDialog
     data object Voiceover : EditorDialog
     data object ExportQuality : EditorDialog

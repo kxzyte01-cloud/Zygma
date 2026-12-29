@@ -135,7 +135,7 @@ object EditorToolbarPolicy {
     fun primaryActionIds(kind: ToolbarSelectionKind): List<String> = when (kind) {
         ToolbarSelectionKind.NONE -> listOf(
             "add_video", "add_audio", "add_overlay", "add_text", "add_shape", "add_draw",
-            "beats", "captions", "news", "voiceover", "canvas",
+            "auto_edit", "beats", "captions", "news", "voiceover", "canvas",
         )
         ToolbarSelectionKind.VIDEO -> listOf(
             "clear_sel", "split", "speed", "animate", "mask", "effects", "more", "delete",
@@ -250,6 +250,7 @@ fun EditorBottomToolbar(
                 add(ToolbarActionItem("add_text", "+ Text", Icons.Rounded.Title, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenAddText) })
                 add(ToolbarActionItem("add_shape", "+ Shape", Icons.Rounded.Category, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenAddMorphShape) })
                 add(ToolbarActionItem("add_draw", "+ Draw", Icons.Rounded.Edit, Color(0xFF38BDF8)) { onEvent(EditorEvent.OpenAddBrushStroke) })
+                add(ToolbarActionItem("auto_edit", "Auto Edit", Icons.Rounded.AutoFixHigh, Color(0xFFFB7185)) { onEvent(EditorEvent.OpenAutoEdit) })
                 add(ToolbarActionItem("beats", "Beats", Icons.Rounded.GraphicEq, Color(0xFFFACC15)) { onEvent(EditorEvent.OpenBeats) })
                 add(ToolbarActionItem("captions", "Captions", Icons.Rounded.Subtitles, Color(0xFFF472B6)) { onEvent(EditorEvent.OpenCaptions) })
                 add(ToolbarActionItem("news", "News", Icons.Rounded.Newspaper, Color(0xFFEF4444)) { onEvent(EditorEvent.OpenNewsStudio) })

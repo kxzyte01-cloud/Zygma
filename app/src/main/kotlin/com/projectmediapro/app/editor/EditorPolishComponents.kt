@@ -92,6 +92,7 @@ object EditorDialogPresentation {
         EditorDialog.NewsStudio -> true
         EditorDialog.Captions -> hasCaptions
         EditorDialog.Beats,
+        EditorDialog.AutoEdit,
         is EditorDialog.Volume,
         is EditorDialog.SilenceCut,
         EditorDialog.Voiceover,

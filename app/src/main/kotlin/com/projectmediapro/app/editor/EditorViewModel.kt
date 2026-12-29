@@ -275,6 +275,7 @@ class EditorViewModel(
             }
             EditorEvent.OpenNewsStudio -> openGlobalDialog(EditorDialog.NewsStudio)
             EditorEvent.OpenBeats -> openGlobalDialog(EditorDialog.Beats)
+            EditorEvent.OpenAutoEdit -> openGlobalDialog(EditorDialog.AutoEdit)
             EditorEvent.OpenSilenceCut -> openSilenceCutDialog()
             EditorEvent.OpenCanvas -> openGlobalDialog(EditorDialog.Canvas)
             EditorEvent.OpenVoiceover -> openGlobalDialog(EditorDialog.Voiceover)
@@ -534,6 +535,9 @@ class EditorViewModel(
             }
             EditorEvent.SnapCutsToBeats -> launchSerial {
                 timelineCoordinator.snapCutsToBeats()
+            }
+            is EditorEvent.ApplyAutoEdit -> launchSerial {
+                timelineCoordinator.applyAutoEdit(event.options)
             }
             is EditorEvent.ToggleSoundReactive -> launchSerial {
                 timelineCoordinator.toggleSoundReactive(event.enabled)
