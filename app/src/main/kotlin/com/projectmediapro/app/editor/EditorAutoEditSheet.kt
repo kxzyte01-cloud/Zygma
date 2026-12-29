@@ -39,8 +39,12 @@ import androidx.compose.ui.unit.dp
 import com.projectmediapro.app.R
 import com.projectmediapro.core.model.AutoEditEngine
 import com.projectmediapro.core.model.AutoEditOptions
+import com.projectmediapro.core.model.AutoEditPreviewSummary
 import com.projectmediapro.core.model.AutoEditVibe
 import com.projectmediapro.core.model.Project
+import com.projectmediapro.core.model.TimelineSanitizer
+import com.projectmediapro.core.model.textClips
+import com.projectmediapro.core.model.videoClips
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,16 +57,16 @@ fun AutoEditSheet(
     var options by remember(project.id) { mutableStateOf(AutoEditOptions()) }
     val initialPreview = remember(project.id) {
         val vidClips = project.videoClips()
-        val dur = com.projectmediapro.core.model.TimelineSanitizer.latestClipEndMs(project.tracks)
-        com.projectmediapro.core.model.AutoEditPreviewSummary(
-            vibe = options.vibe,
+        val dur = TimelineSanitizer.latestClipEndMs(project.tracks)
+        AutoEditPreviewSummary(
             clipCountBefore = vidClips.size,
             clipCountAfter = vidClips.size,
-            transitionsApplied = 0,
-            textClipsStyled = 0,
             durationBeforeMs = dur,
             durationAfterMs = dur,
-            usedBeatMarkers = false,
+            transitionsApplied = 0,
+            beatMarkersUsed = 0,
+            styledTextClips = 0,
+            willChange = false,
         )
     }
     val preview by produceState(

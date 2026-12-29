@@ -841,7 +841,7 @@ internal fun ClipEffectsSheet(
                         (if (cpEnabled) 1 else 0) +
                         (if (layerStyleEnabled) 1 else 0) +
                         (if (tmMode != TrackMatteMode.NONE) 1 else 0) +
-                        (if (faceBlurEnabled && activeSampleCount > 0) 1 else 0)
+                        (if (faceBlurEnabled && !faceTrackCleared && initFaceTrack.hasSamples) 1 else 0)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
