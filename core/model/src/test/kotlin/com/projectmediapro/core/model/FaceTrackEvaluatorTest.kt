@@ -160,7 +160,7 @@ class FaceTrackEvaluatorTest {
         assertEquals(base, afterWindow)
 
         val spedUp = ClipTransformEngine.setSpeed(project, "v1", speed = 2.0f)
-        val spedClip = spedUp.findClipLocation("v1")?.clip
+        val spedClip = spedUp.tracks.asSequence().flatMap { it.clips.asSequence() }.firstOrNull { it.id == "v1" }
         val spedSamples = spedClip?.visualEffects?.faceTrack?.samples.orEmpty()
         assertEquals(2, spedSamples.size)
         assertEquals(1000L, spedSamples.last().timeMs)
