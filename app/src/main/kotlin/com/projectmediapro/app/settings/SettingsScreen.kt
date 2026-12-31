@@ -1,5 +1,6 @@
 package com.projectmediapro.app.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,18 +17,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,11 +46,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.R
+import com.projectmediapro.app.navigation.StudioBottomNavigationBar
+import com.projectmediapro.app.navigation.StudioNavTab
 import com.projectmediapro.feature.captions.OnnxModelManager
 import com.projectmediapro.feature.captions.OnnxModelState
 import com.projectmediapro.feature.captions.OnnxModelVariant
@@ -261,6 +267,8 @@ fun SettingsScreen(
     onEvent: (SettingsEvent) -> Unit,
     onNavigateBack: () -> Unit,
     onOpenQaLab: (() -> Unit)? = null,
+    onSelectStudio: () -> Unit = onNavigateBack,
+    onSelectTemplates: () -> Unit = {},
 ) {
     var confirmDeleteOnnx by rememberSaveable { mutableStateOf(false) }
 
@@ -277,13 +285,21 @@ fun SettingsScreen(
                         confirmDeleteOnnx = false
                         onEvent(SettingsEvent.DeleteOnnxModel)
                     },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
                 ) {
-                    Text("Delete")
+                    Text(stringResource(R.string.home_delete_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteOnnx = false }) {
-                    Text("Cancel")
+                TextButton(
+                    onClick = { confirmDeleteOnnx = false },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -294,15 +310,26 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
                 ),
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
+
+                title = {
+                    Text(
+                        text = stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
-                title = { Text("Settings & Privacy") },
+            )
+        },
+        bottomBar = {
+            StudioBottomNavigationBar(
+                selectedTab = StudioNavTab.SETTINGS,
+                onSelectStudio = onSelectStudio,
+                onSelectTemplates = onSelectTemplates,
+                onSelectSettings = {},
             )
         },
     ) { innerPadding ->
@@ -314,6 +341,15 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val studioChipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            val neutralOutlinedColors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+            val neutralOutlinedBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+
             // 1. Theme
             SettingsSectionCard(title = "Studio Theme") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -322,6 +358,7 @@ fun SettingsScreen(
                             selected = uiState.themePreference == pref,
                             onClick = { onEvent(SettingsEvent.SelectThemePreference(pref)) },
                             label = { Text(pref.label) },
+                            colors = studioChipColors,
                         )
                     }
                 }
@@ -340,6 +377,7 @@ fun SettingsScreen(
                             label = {
                                 Text(if (installed) "${variant.shortLabel} ✓" else variant.shortLabel)
                             },
+                            colors = studioChipColors,
                         )
                     }
                 }
@@ -374,6 +412,8 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { onEvent(SettingsEvent.CancelOnnxDownload) },
+                            colors = neutralOutlinedColors,
+                            border = neutralOutlinedBorder,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text("Cancel Download")
@@ -388,11 +428,13 @@ fun SettingsScreen(
                         Text(
                             text = "Installed locally (${formatBytes(os.sizeBytes)})$shaLabel",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.tertiary,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { confirmDeleteOnnx = true },
+                            colors = neutralOutlinedColors,
+                            border = neutralOutlinedBorder,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text("Delete Model")
@@ -452,6 +494,7 @@ fun SettingsScreen(
                             onClick = {
                                 onEvent(SettingsEvent.SelectPreferredVocalIsolator(OnnxModelVariant.SPLEETER_2STEM_FP16))
                             },
+                            colors = studioChipColors,
                             modifier = Modifier.heightIn(min = 48.dp),
                             label = { Text("Spleeter · Fast") },
                         )
@@ -460,6 +503,7 @@ fun SettingsScreen(
                             onClick = {
                                 onEvent(SettingsEvent.SelectPreferredVocalIsolator(OnnxModelVariant.UVR_MDXNET_9482))
                             },
+                            colors = studioChipColors,
                             modifier = Modifier.heightIn(min = 48.dp),
                             label = { Text("UVR · Studio") },
                         )
@@ -509,7 +553,9 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onEvent(SettingsEvent.ClearExportCache) },
-                    modifier = Modifier.fillMaxWidth(),
+                    colors = neutralOutlinedColors,
+                    border = neutralOutlinedBorder,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Rounded.CleaningServices, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
@@ -518,7 +564,7 @@ fun SettingsScreen(
                 val msg = uiState.lastStatusMessage
                 if (msg != null) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
 
@@ -528,7 +574,7 @@ fun SettingsScreen(
                     Icon(
                         imageVector = Icons.Rounded.PrivacyTip,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.tertiary,
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Zero Cloud Uploads · Local-Only Processing", style = MaterialTheme.typography.labelLarge)
@@ -571,8 +617,9 @@ private fun SettingsSectionCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {

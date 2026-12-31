@@ -90,12 +90,14 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.export.ExportResolutionPlanner
 import com.projectmediapro.app.playback.DeviceMemoryBudget
 import com.projectmediapro.core.designsystem.theme.MediaProShapes
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
-import com.projectmediapro.core.designsystem.theme.ZygmaSafeGreen
 import com.projectmediapro.core.designsystem.theme.ZygmaWarningAmber
 import com.projectmediapro.core.designsystem.theme.ZygmaWarningAmberContainer
 import com.projectmediapro.core.model.ExportCodec
@@ -1159,6 +1161,12 @@ internal fun ExportQualitySheet(
         }
     }
 
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val safeAccentColor = MaterialTheme.colorScheme.tertiary
+    val warningAccentColor = if (isDarkSurface) ZygmaWarningAmber else Color(0xFFB45309)
+    val warningContainerColor = if (isDarkSurface) ZygmaWarningAmberContainer else Color(0xFFFEF3C7)
+    val warningOnContainerColor = if (isDarkSurface) Color(0xFFF8FAFC) else Color(0xFF78350F)
+
     val segmentedColors = SegmentedButtonDefaults.colors(
         activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
         activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1198,7 +1206,7 @@ internal fun ExportQualitySheet(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Export",
+                text = stringResource(R.string.export_sheet_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1215,12 +1223,12 @@ internal fun ExportQualitySheet(
                         bitrate = ExportBitrate.STANDARD
                     },
                 ) {
-                    Text("Reset")
+                    Text(stringResource(R.string.export_sheet_reset))
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close export sheet",
+                        contentDescription = stringResource(R.string.cd_close_export_sheet),
                     )
                 }
             }
@@ -1272,7 +1280,7 @@ internal fun ExportQualitySheet(
         }
 
         // 1. Resolution Segmented Row
-        Text("Resolution", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.export_resolution_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             ExportQuality.entries.forEachIndexed { index, q ->
                 SegmentedButton(
@@ -1294,7 +1302,7 @@ internal fun ExportQualitySheet(
         }
 
         // 2. Frame Rate Segmented Row
-        Text("Frame Rate", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.export_frame_rate_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             ExportFrameRate.entries.forEachIndexed { index, fps ->
                 SegmentedButton(
@@ -1316,7 +1324,7 @@ internal fun ExportQualitySheet(
         }
 
         // 3. Codec Segmented Row
-        Text("Codec", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.export_codec_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             ExportCodec.entries.forEachIndexed { index, c ->
                 SegmentedButton(
@@ -1343,7 +1351,7 @@ internal fun ExportQualitySheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Quality", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.export_quality_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 text = String.format(Locale.US, "~%.1f Mbps", plannedSpec.videoBitrateBps / 1_000_000.0),
                 style = MediaProTimecodeStyle,
@@ -1379,8 +1387,8 @@ internal fun ExportQualitySheet(
             }
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = ZygmaWarningAmberContainer,
-                border = BorderStroke(1.dp, ZygmaWarningAmber.copy(alpha = 0.45f)),
+                color = warningContainerColor,
+                border = BorderStroke(1.dp, warningAccentColor.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -1393,13 +1401,13 @@ internal fun ExportQualitySheet(
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
-                        tint = ZygmaWarningAmber,
+                        tint = warningAccentColor,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
                         text = alertText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = warningOnContainerColor,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1435,7 +1443,7 @@ internal fun ExportQualitySheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Est. Size & Time",
+                            text = stringResource(R.string.export_est_size_time),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1459,11 +1467,11 @@ internal fun ExportQualitySheet(
                         Icon(
                             imageVector = if (ramAssessment.isSafe) Icons.Rounded.VerifiedUser else Icons.Rounded.Memory,
                             contentDescription = null,
-                            tint = if (ramAssessment.isSafe) ZygmaSafeGreen else ZygmaWarningAmber,
+                            tint = if (ramAssessment.isSafe) safeAccentColor else warningAccentColor,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Est. Peak RAM",
+                            text = stringResource(R.string.export_est_peak_ram),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1471,7 +1479,7 @@ internal fun ExportQualitySheet(
                     Text(
                         text = ramAssessment.badgeLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (ramAssessment.isSafe) ZygmaSafeGreen else ZygmaWarningAmber,
+                        color = if (ramAssessment.isSafe) safeAccentColor else warningAccentColor,
                     )
                 }
 
@@ -1491,7 +1499,7 @@ internal fun ExportQualitySheet(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Device Storage",
+                            text = stringResource(R.string.export_device_storage),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1505,7 +1513,7 @@ internal fun ExportQualitySheet(
 
                 LinearProgressIndicator(
                     progress = { storageStatus.usedFraction },
-                    color = if (storageStatus.hasEnoughSpace) ZygmaSafeGreen else MaterialTheme.colorScheme.error,
+                    color = if (storageStatus.hasEnoughSpace) safeAccentColor else MaterialTheme.colorScheme.error,
                     trackColor = MaterialTheme.colorScheme.background,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1543,7 +1551,10 @@ internal fun ExportQualitySheet(
                 modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Save to Device", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            Text(
+                text = stringResource(R.string.export_save_to_device),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
         }
 
         OutlinedButton(
@@ -1559,11 +1570,15 @@ internal fun ExportQualitySheet(
                 onDismiss()
             },
             shape = MediaProShapes.Pill,
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp),
+                .heightIn(min = 48.dp),
         ) {
-            Text("Save Preset Only")
+            Text(stringResource(R.string.export_save_preset_only))
         }
 
         if (canBatch) {

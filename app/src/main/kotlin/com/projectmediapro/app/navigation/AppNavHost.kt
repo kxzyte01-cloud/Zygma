@@ -12,6 +12,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -59,6 +60,14 @@ object AppRoutes {
     fun useTemplateRoute(templateId: String): String = "use_template/$templateId"
 }
 
+private fun NavHostController.navigateTopLevelTab(route: String) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
 
 @Composable
 fun AppNavHost(
@@ -103,14 +112,10 @@ fun AppNavHost(
                     }
                 },
                 onOpenTemplates = {
-                    navController.navigate(AppRoutes.TEMPLATES) {
-                        launchSingleTop = true
-                    }
+                    navController.navigateTopLevelTab(AppRoutes.TEMPLATES)
                 },
                 onOpenSettings = {
-                    navController.navigate(AppRoutes.SETTINGS) {
-                        launchSingleTop = true
-                    }
+                    navController.navigateTopLevelTab(AppRoutes.SETTINGS)
                 },
             )
         }
@@ -153,6 +158,12 @@ fun AppNavHost(
                 },
                 onNavigateBack = {
                     if (navController.previousBackStackEntry != null) navController.popBackStack()
+                },
+                onSelectStudio = {
+                    navController.navigateTopLevelTab(AppRoutes.HOME)
+                },
+                onSelectSettings = {
+                    navController.navigateTopLevelTab(AppRoutes.SETTINGS)
                 },
             )
         }
@@ -305,6 +316,12 @@ fun AppNavHost(
                     }
                 } else {
                     null
+                },
+                onSelectStudio = {
+                    navController.navigateTopLevelTab(AppRoutes.HOME)
+                },
+                onSelectTemplates = {
+                    navController.navigateTopLevelTab(AppRoutes.TEMPLATES)
                 },
             )
         }

@@ -3,6 +3,7 @@ package com.projectmediapro.app.template
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,17 +21,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -54,6 +58,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -61,7 +67,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
+import com.projectmediapro.app.R
 import com.projectmediapro.app.data.media.ProjectMediaStorage
+import com.projectmediapro.app.navigation.StudioBottomNavigationBar
+import com.projectmediapro.app.navigation.StudioNavTab
 import com.projectmediapro.app.data.template.TemplatePackCodec
 import com.projectmediapro.app.data.template.TemplateRepository
 import com.projectmediapro.core.model.StarterTemplates
@@ -297,6 +306,8 @@ fun TemplatesScreen(
     onOpenTemplate: (String) -> Unit,
     onUseTemplate: (String) -> Unit,
     onNavigateBack: () -> Unit,
+    onSelectStudio: () -> Unit = onNavigateBack,
+    onSelectSettings: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
@@ -354,15 +365,18 @@ fun TemplatesScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground,
                 ),
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
+
+                title = {
+                    Text(
+                        text = stringResource(R.string.templates_title),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 },
-                title = { Text("Project Templates") },
                 actions = {
                     IconButton(
                         onClick = {
@@ -373,16 +387,25 @@ fun TemplatesScreen(
                         Icon(
                             imageVector = Icons.Rounded.FileDownload,
                             contentDescription = "Import template pack",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
+            )
+        },
+        bottomBar = {
+            StudioBottomNavigationBar(
+                selectedTab = StudioNavTab.TEMPLATES,
+                onSelectStudio = onSelectStudio,
+                onSelectTemplates = {},
+                onSelectSettings = onSelectSettings,
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showCreateDialog = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("New Template") },
+                text = { Text(stringResource(R.string.templates_new)) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
             )
@@ -407,9 +430,9 @@ fun TemplatesScreen(
                     if (uiState.starterTemplates.isNotEmpty()) {
                         item(key = "hdr_starters") {
                             Text(
-                                text = "Studio Starter Templates",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                text = stringResource(R.string.templates_starters_header),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground,
                             )
                         }
                         items(items = uiState.starterTemplates, key = { "starter_${it.id}" }) { template ->
@@ -431,8 +454,8 @@ fun TemplatesScreen(
                     item(key = "hdr_user") {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "My Templates (${uiState.userTemplates.size})",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = stringResource(R.string.templates_mine_header, uiState.userTemplates.size),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -503,8 +526,13 @@ fun TemplatesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }) {
-                    Text("Cancel")
+                TextButton(
+                    onClick = { showCreateDialog = false },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -526,8 +554,13 @@ fun TemplatesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTargetId = null }) {
-                    Text("Cancel")
+                TextButton(
+                    onClick = { deleteTargetId = null },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Text(stringResource(R.string.home_cancel))
                 }
             },
         )
@@ -553,8 +586,9 @@ private fun TemplateCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(14.dp),
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onUse),
@@ -586,33 +620,70 @@ private fun TemplateCard(
                 Text(
                     text = "${template.slots.size} slot(s) · ${template.canvasAspect.displayLabel}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             }
-            if (editable) {
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit template")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = "Delete template",
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            IconButton(onClick = onExport, enabled = exportEnabled) {
-                Icon(
-                    imageVector = Icons.Rounded.FileUpload,
-                    contentDescription = "Export template pack",
-                )
-            }
+            var menuExpanded by remember(template.id) { mutableStateOf(false) }
             IconButton(onClick = onUse) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Use template",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
+            }
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Template options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    if (editable) {
+                        DropdownMenuItem(
+                            text = { Text("Edit template") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Export template pack") },
+                        enabled = exportEnabled,
+                        leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onExport()
+                        },
+                    )
+                    if (editable) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Delete template",
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
             }
         }
     }

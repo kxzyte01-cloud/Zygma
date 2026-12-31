@@ -27,14 +27,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,9 +44,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -89,13 +84,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.projectmediapro.app.R
 import com.projectmediapro.app.data.project.ProjectRepository
+import com.projectmediapro.app.navigation.StudioBottomNavigationBar
+import com.projectmediapro.app.navigation.StudioNavTab
 import com.projectmediapro.app.editor.ExportTelemetryMath
 import com.projectmediapro.core.designsystem.theme.MediaProShapes
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.designsystem.theme.MediaProTransitions
-import com.projectmediapro.core.designsystem.theme.ZygmaSafeGreen
-import com.projectmediapro.core.designsystem.theme.ZygmaSafeGreenBorder
-import com.projectmediapro.core.designsystem.theme.ZygmaSafeGreenContainer
 import com.projectmediapro.core.model.Project
 import com.projectmediapro.core.model.TimeFormat
 import com.projectmediapro.core.model.TimelineSanitizer
@@ -343,8 +337,8 @@ fun HomeScreen(
                         )
                         Surface(
                             shape = MediaProShapes.Pill,
-                            color = ZygmaSafeGreenContainer,
-                            border = BorderStroke(1.dp, ZygmaSafeGreenBorder),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -354,16 +348,16 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.VerifiedUser,
                                     contentDescription = null,
-                                    tint = ZygmaSafeGreen,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.size(12.dp),
                                 )
                                 Text(
-                                    text = "LOCAL",
+                                    text = stringResource(R.string.studio_badge_local),
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         letterSpacing = 0.8.sp,
                                     ),
-                                    color = ZygmaSafeGreen,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     maxLines = 1,
                                 )
                             }
@@ -379,7 +373,9 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                            contentDescription = if (showSearchBar) "Close search" else "Search projects",
+                            contentDescription = stringResource(
+                                if (showSearchBar) R.string.home_search_close else R.string.home_search_open,
+                            ),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -387,39 +383,12 @@ fun HomeScreen(
             )
         },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 0.dp,
-            ) {
-                val navColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                NavigationBarItem(
-                    selected = true,
-                    onClick = {},
-                    icon = { Icon(Icons.Rounded.Movie, contentDescription = null) },
-                    label = { Text("Studio", maxLines = 1) },
-                    colors = navColors,
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onOpenTemplates,
-                    icon = { Icon(Icons.Rounded.DashboardCustomize, contentDescription = null) },
-                    label = { Text(stringResource(R.string.cd_open_templates), maxLines = 1) },
-                    colors = navColors,
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = onOpenSettings,
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    label = { Text(stringResource(R.string.cd_open_settings), maxLines = 1) },
-                    colors = navColors,
-                )
-            }
+            StudioBottomNavigationBar(
+                selectedTab = StudioNavTab.STUDIO,
+                onSelectStudio = {},
+                onSelectTemplates = onOpenTemplates,
+                onSelectSettings = onOpenSettings,
+            )
         },
     ) { innerPadding ->
         Column(
@@ -435,12 +404,15 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Filter projects by title…") },
+                    placeholder = { Text(stringResource(R.string.home_search_placeholder)) },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.home_search_clear),
+                                )
                             }
                         }
                     },
@@ -526,7 +498,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                     ) {
                                         Text(
-                                            text = "No projects match \"$trimmedQuery\".",
+                                            text = stringResource(R.string.home_search_empty, trimmedQuery),
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.weight(1f),
@@ -537,7 +509,7 @@ fun HomeScreen(
                                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                             ),
                                         ) {
-                                            Text("Clear")
+                                            Text(stringResource(R.string.home_search_clear_short))
                                         }
                                     }
                                 }
@@ -546,7 +518,7 @@ fun HomeScreen(
                             if (featured != null) {
                                 item(key = "continue_header") {
                                     Text(
-                                        text = "Continue Editing",
+                                        text = stringResource(R.string.home_continue_editing),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onBackground,
                                     )
@@ -569,7 +541,11 @@ fun HomeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            text = if (isSearching) "Search Results (${filteredProjects.size})" else "Recent Projects",
+                                            text = if (isSearching) {
+                                                stringResource(R.string.home_search_results_count, filteredProjects.size)
+                                            } else {
+                                                stringResource(R.string.home_recent_projects)
+                                            },
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = MaterialTheme.colorScheme.onBackground,
                                         )
@@ -579,7 +555,7 @@ fun HomeScreen(
                                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                             ),
                                         ) {
-                                            Text("Templates →")
+                                            Text(stringResource(R.string.home_templates_link))
                                         }
                                     }
                                 }
@@ -795,7 +771,7 @@ private fun StudioHeroActionRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "16:9 · 9:16 · 4K",
+                        text = stringResource(R.string.home_new_project_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f),
                         maxLines = 1,
@@ -843,7 +819,7 @@ private fun StudioHeroActionRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "On-Device Presets",
+                        text = stringResource(R.string.home_templates_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -924,7 +900,7 @@ private fun ContinueEditingCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Resume",
+                            text = stringResource(R.string.home_resume),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                         )
@@ -934,7 +910,7 @@ private fun ContinueEditingCard(
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Project options for ${project.title}",
+                            contentDescription = stringResource(R.string.cd_project_options, project.title),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -1020,7 +996,7 @@ private fun RecentProjectGridCard(
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Project options for ${project.title}",
+                            contentDescription = stringResource(R.string.cd_project_options, project.title),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )

@@ -221,7 +221,7 @@
     <!-- Pass D: Tap-to-Select Roto & Frozen Object Mattes -->
     <string name="editor_roto_title">Tap-to-Select Roto (Frozen Matte)</string>
     <string name="editor_roto_status_frozen">Frozen matte active (0 MB live AI RAM)</string>
-    <string name="editor_roto_status_ready">Tap object to isolate — 100% offline, 0 MB download</string>
+    <string name="editor_roto_status_ready" formatted="false">Tap object to isolate — 100% offline, 0 MB download</string>
     <string name="editor_roto_mode_include">+ Include</string>
     <string name="editor_roto_mode_exclude">- Exclude</string>
     <string name="editor_roto_undo_tap">Undo Tap</string>
@@ -231,7 +231,7 @@
     <string name="editor_roto_tap_hint">Tap the object you want to keep; switch to Exclude to remove background.</string>
     <!-- Pass F: 1-Tap Offline Auto-Edit -->
     <string name="editor_auto_edit_title">1-Tap Auto-Edit</string>
-    <string name="editor_auto_edit_subtitle">100% offline vibe pacing, transitions, look, and audio polish</string>
+    <string name="editor_auto_edit_subtitle" formatted="false">100% offline vibe pacing, transitions, look, and audio polish</string>
     <string name="editor_auto_edit_sync_beats">Sync cuts to beat markers</string>
     <string name="editor_auto_edit_no_beats_hint">Add beat markers in Beats first to snap cuts to music</string>
     <string name="editor_auto_edit_smart_pacing">Smart center-action pacing trim</string>
@@ -242,4 +242,38 @@
     <string name="editor_auto_edit_empty_hint">Add at least one video or image clip to run Auto-Edit.</string>
     <string name="editor_auto_edit_apply">Apply Auto-Edit</string>
     <string name="editor_auto_edit_cancel">Cancel</string>
+    <!-- Pass E & Pass G: Studio Chrome, Navigation & Export Sheet -->
+    <string name="studio_badge_local">LOCAL</string>
+    <string name="nav_studio">Studio</string>
+    <string name="home_search_open">Search projects</string>
+    <string name="home_search_close">Close search</string>
+    <string name="home_search_placeholder">Filter projects by title…</string>
+    <string name="home_search_clear">Clear search</string>
+    <string name="home_search_clear_short">Clear</string>
+    <string name="home_search_empty">No projects match "%1$s".</string>
+    <string name="home_search_results_count">Search Results (%1$d)</string>
+    <string name="home_continue_editing">Continue Editing</string>
+    <string name="home_recent_projects">Recent Projects</string>
+    <string name="home_templates_link">Templates →</string>
+    <string name="home_new_project_subtitle">16:9 · 9:16 · 4K</string>
+    <string name="home_templates_subtitle">On-Device Presets</string>
+    <string name="home_resume">Resume</string>
+    <string name="cd_project_options">Project options for %1$s</string>
+    <string name="templates_title">Project Templates</string>
+    <string name="templates_new">New Template</string>
+    <string name="templates_starters_header">Studio Starter Templates</string>
+    <string name="templates_mine_header">My Templates (%1$d)</string>
+    <string name="settings_title">Settings &amp; Privacy</string>
+    <string name="export_sheet_title">Export</string>
+    <string name="export_sheet_reset">Reset</string>
+    <string name="cd_close_export_sheet">Close export sheet</string>
+    <string name="export_resolution_label">Resolution</string>
+    <string name="export_frame_rate_label">Frame Rate</string>
+    <string name="export_codec_label">Codec</string>
+    <string name="export_quality_label">Quality</string>
+    <string name="export_est_size_time">Est. Size &amp; Time</string>
+    <string name="export_est_peak_ram">Est. Peak RAM</string>
+    <string name="export_device_storage">Device Storage</string>
+    <string name="export_save_to_device">Save to Device</string>
+    <string name="export_save_preset_only">Save Preset Only</string>
 </resources>
