@@ -693,6 +693,7 @@ class EditorViewModel(
                     quality = event.quality,
                     frameRate = event.frameRate,
                     bitrate = event.bitrate,
+                    codec = event.codec,
                 )
             }
             is EditorEvent.StartExport -> {
@@ -704,7 +705,8 @@ class EditorViewModel(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
-                        )
+                        codec = event.codec,
+                    )
                 }
                 exportCoordinator.trackExportJob(job)
             }
@@ -719,7 +721,8 @@ class EditorViewModel(
                         quality = event.quality,
                         frameRate = event.frameRate,
                         bitrate = event.bitrate,
-                        )
+                        codec = event.codec,
+                    )
                 }
                 exportCoordinator.trackExportJob(job)
             }

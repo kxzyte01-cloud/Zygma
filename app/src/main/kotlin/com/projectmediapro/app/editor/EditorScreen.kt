@@ -37,7 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +46,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -86,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import com.projectmediapro.app.R
+import com.projectmediapro.core.designsystem.theme.MediaProShapes
 import com.projectmediapro.core.designsystem.theme.MediaProTransitions
 import com.projectmediapro.app.data.media.CustomFontStorage
 import com.projectmediapro.app.data.media.MotionLyricPackStorage
@@ -751,15 +753,20 @@ private fun EditorTopAppBar(
     onExport: () -> Unit,
 ) {
     val loaded = uiState as? EditorUiState.Loaded
+    val neutralIconColors = IconButtonDefaults.iconButtonColors(
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+    )
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = MaterialTheme.colorScheme.background,
+            titleContentColor = MaterialTheme.colorScheme.onBackground,
         ),
         navigationIcon = {
             IconButton(
                 onClick = onNavigateBack,
                 enabled = loaded?.isBusy != true,
+                colors = neutralIconColors,
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -768,48 +775,75 @@ private fun EditorTopAppBar(
             }
         },
         title = {
-            Text(
-                text = loaded?.project?.title ?: stringResource(R.string.editor_title_fallback),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(
+                    text = loaded?.project?.title ?: stringResource(R.string.editor_title_fallback),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (loaded != null) {
+                    val res = ExportTelemetryMath.qualityLabel(loaded.project.exportQuality)
+                    val fps = ExportTelemetryMath.frameRateLabel(loaded.project.exportFrameRate)
+                    Text(
+                        text = "${loaded.project.canvasAspect.displayLabel} · $res · $fps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         },
         actions = {
             if (loaded != null) {
-                IconButton(onClick = onUndo, enabled = loaded.canUndo && !loaded.isBusy) {
+                IconButton(
+                    onClick = onUndo,
+                    enabled = loaded.canUndo && !loaded.isBusy,
+                    colors = neutralIconColors,
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Undo,
                         contentDescription = stringResource(R.string.cd_undo),
                     )
                 }
-                IconButton(onClick = onRedo, enabled = loaded.canRedo && !loaded.isBusy) {
+                IconButton(
+                    onClick = onRedo,
+                    enabled = loaded.canRedo && !loaded.isBusy,
+                    colors = neutralIconColors,
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Redo,
                         contentDescription = stringResource(R.string.cd_redo),
                     )
                 }
-                IconButton(onClick = onSaveAsTemplate, enabled = !loaded.isBusy) {
+                IconButton(
+                    onClick = onSaveAsTemplate,
+                    enabled = !loaded.isBusy,
+                    colors = neutralIconColors,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.DashboardCustomize,
                         contentDescription = "Save as Template",
                     )
                 }
-                Spacer(modifier = Modifier.width(4.dp))
                 Button(
                     onClick = onExport,
                     enabled = !loaded.isBusy,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = ButtonDefaults.ContentPadding,
-                    modifier = Modifier.padding(end = 8.dp),
+                    shape = MediaProShapes.Pill,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(end = 6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileUpload,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                    Text(
+                        text = stringResource(R.string.editor_export_confirm),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        softWrap = false,
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.editor_export_confirm), style = MaterialTheme.typography.labelLarge)
                 }
             }
         },

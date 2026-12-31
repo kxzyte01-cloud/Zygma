@@ -83,6 +83,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.projectmediapro.core.designsystem.theme.MediaProLaneColors
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
 import com.projectmediapro.core.model.BeatEffectKind
 import com.projectmediapro.core.model.BeatMarker
@@ -154,7 +155,7 @@ fun EditorMultiTrackTimeline(
     val pxPerMs = with(density) { (effectiveDpPerSecond.dp.toPx()) / 1_000f }.coerceAtLeast(1e-5f)
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
-    val headerWidth = 48.dp
+    val headerWidth = 56.dp
     val contentWidthDp = (totalSec * effectiveDpPerSecond).dp
     val latestOnEvent by rememberUpdatedState(onEvent)
 
@@ -229,7 +230,7 @@ fun EditorMultiTrackTimeline(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0E16)),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         // Track Filter / Jump Pills + Zoom Controls
         Row(
@@ -277,6 +278,7 @@ fun EditorMultiTrackTimeline(
                 }
             }
 
+            val zoomPercent = ((effectiveDpPerSecond / 44f) * 100f).roundToInt().coerceAtLeast(1)
             IconButton(
                 onClick = { dpPerSecond = (effectiveDpPerSecond * 0.78f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
                 enabled = effectiveDpPerSecond > minDpPerSecond + 0.05f,
@@ -284,6 +286,13 @@ fun EditorMultiTrackTimeline(
             ) {
                 Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out timeline", modifier = Modifier.size(20.dp))
             }
+            Text(
+                text = "$zoomPercent%",
+                style = MediaProTimecodeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
             IconButton(
                 onClick = { dpPerSecond = (effectiveDpPerSecond * 1.28f).coerceIn(minDpPerSecond, maxSafeDpPerSecond) },
                 enabled = effectiveDpPerSecond < maxSafeDpPerSecond - 0.05f,
@@ -340,7 +349,7 @@ fun EditorMultiTrackTimeline(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(30.dp)
-                            .background(Color(0xFF0E1420))
+                            .background(MaterialTheme.colorScheme.surface)
                             .clickable { onEvent(EditorEvent.OpenBeats) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -354,7 +363,8 @@ fun EditorMultiTrackTimeline(
                     if (showVideoLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Videocam,
-                            laneColor = Color(0xFF38BDF8),
+                            badge = "V1",
+                            laneColor = MediaProLaneColors.VideoDark,
                             laneHeight = 44.dp,
                             contentDescription = "Video",
                         )
@@ -362,7 +372,8 @@ fun EditorMultiTrackTimeline(
                     if (showAudioLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.MusicNote,
-                            laneColor = Color(0xFF34D399),
+                            badge = "A1",
+                            laneColor = MediaProLaneColors.MusicDark,
                             laneHeight = 34.dp,
                             contentDescription = "Audio",
                         )
@@ -370,7 +381,8 @@ fun EditorMultiTrackTimeline(
                     if (showOverlayLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Layers,
-                            laneColor = Color(0xFF818CF8),
+                            badge = "FX",
+                            laneColor = MediaProLaneColors.OverlayDark,
                             laneHeight = 30.dp,
                             contentDescription = "Overlays",
                         )
@@ -378,7 +390,8 @@ fun EditorMultiTrackTimeline(
                     if (showTextLane) {
                         TimelineLaneHeader(
                             icon = Icons.Rounded.Title,
-                            laneColor = Color(0xFFFACC15),
+                            badge = "T1",
+                            laneColor = MediaProLaneColors.TextDark,
                             laneHeight = 30.dp,
                             contentDescription = "Text",
                         )
@@ -389,7 +402,7 @@ fun EditorMultiTrackTimeline(
                                 .fillMaxWidth()
                                 .height(28.dp)
                                 .padding(vertical = 1.dp)
-                                .background(Color(0xFF111724))
+                                .background(MaterialTheme.colorScheme.surface)
                                 .clickable { onEvent(EditorEvent.OpenCaptions) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -407,7 +420,7 @@ fun EditorMultiTrackTimeline(
                                 .fillMaxWidth()
                                 .height(28.dp)
                                 .padding(vertical = 1.dp)
-                                .background(Color(0xFF111724))
+                                .background(MaterialTheme.colorScheme.surface)
                                 .clickable { onEvent(EditorEvent.OpenNewsStudio) },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -431,7 +444,7 @@ fun EditorMultiTrackTimeline(
                     Row(
                         modifier = Modifier
                             .height(30.dp)
-                            .background(Color(0xFF0E1420)),
+                            .background(MaterialTheme.colorScheme.surface),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spacer(modifier = Modifier.width(halfViewportDp))
@@ -464,7 +477,7 @@ fun EditorMultiTrackTimeline(
                     // 2. Video Lane
                     if (showVideoLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF38BDF8),
+                            laneColor = MediaProLaneColors.VideoDark,
                             laneHeight = 44.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -495,7 +508,7 @@ fun EditorMultiTrackTimeline(
                     // 3. Audio Lane
                     if (showAudioLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF34D399),
+                            laneColor = MediaProLaneColors.MusicDark,
                             laneHeight = 34.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -518,7 +531,7 @@ fun EditorMultiTrackTimeline(
                     // 4. Overlay / PiP Lane
                     if (showOverlayLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFF818CF8),
+                            laneColor = MediaProLaneColors.OverlayDark,
                             laneHeight = 30.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -542,7 +555,7 @@ fun EditorMultiTrackTimeline(
                     // 5. Text Lane
                     if (showTextLane) {
                         TimelineTrackRow(
-                            laneColor = Color(0xFFFACC15),
+                            laneColor = MediaProLaneColors.TextDark,
                             laneHeight = 30.dp,
                             halfViewportDp = halfViewportDp,
                             contentWidth = contentWidthDp,
@@ -569,7 +582,7 @@ fun EditorMultiTrackTimeline(
                             modifier = Modifier
                                 .height(28.dp)
                                 .padding(vertical = 1.dp)
-                                .background(Color(0xFF0D121D)),
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -640,7 +653,7 @@ fun EditorMultiTrackTimeline(
                             modifier = Modifier
                                 .height(28.dp)
                                 .padding(vertical = 1.dp)
-                                .background(Color(0xFF0D121D)),
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Spacer(modifier = Modifier.width(halfViewportDp))
@@ -724,16 +737,16 @@ private fun CenterFixedPlayheadBeam(headerWidth: Dp) {
             val x = size.width / 2f
             val capHeight = 16.dp.toPx()
             val capHalfW = 7.5.dp.toPx()
-            val beamColor = Color(0xFF38BDF8)
+            val beamColor = MediaProLaneColors.PlayheadDark
 
             drawLine(
-                color = beamColor.copy(alpha = 0.28f),
+                color = beamColor.copy(alpha = 0.30f),
                 start = Offset(x, capHeight),
                 end = Offset(x, size.height),
                 strokeWidth = 5.dp.toPx(),
             )
             drawLine(
-                color = Color.White,
+                color = beamColor,
                 start = Offset(x, capHeight),
                 end = Offset(x, size.height),
                 strokeWidth = 2.dp.toPx(),
@@ -830,23 +843,33 @@ private fun TimeRulerBar(
 @Composable
 private fun TimelineLaneHeader(
     icon: ImageVector,
+    badge: String,
     laneColor: Color,
     laneHeight: Dp,
     contentDescription: String,
 ) {
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(laneHeight)
-            .padding(vertical = 2.dp)
-            .background(Color(0xFF111724)),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .background(MaterialTheme.colorScheme.surface),
+        horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = laneColor,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = badge,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
         )
     }
 }
@@ -948,7 +971,7 @@ private fun TimelineTrackRow(
         modifier = Modifier
             .height(laneHeight)
             .padding(vertical = 2.dp)
-            .background(Color(0xFF0D121D))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f))
             .pointerInput(Unit) {
                 detectTapGestures { onClearSelection() }
             },
@@ -1252,7 +1275,7 @@ private fun TimelineTrackRow(
                                             .width(3.dp)
                                             .height(14.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF0A0E16)),
+                                            .background(MaterialTheme.colorScheme.background),
                                     )
                                 }
                             }
@@ -1312,7 +1335,7 @@ private fun TimelineTrackRow(
                                             .width(3.dp)
                                             .height(14.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFF0A0E16)),
+                                            .background(MaterialTheme.colorScheme.background),
                                     )
                                 }
                             }

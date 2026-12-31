@@ -20,6 +20,7 @@ import com.projectmediapro.core.model.ClipMaskStack
 import com.projectmediapro.core.model.ClipCrop
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.BrushStrokeConfig
@@ -270,12 +271,14 @@ sealed interface EditorEvent {
         val quality: ExportQuality,
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
+        val codec: ExportCodec? = null,
     ) : EditorEvent
     data class StartExport(
         val destinationUri: String? = null,
         val quality: ExportQuality? = null,
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
+        val codec: ExportCodec? = null,
     ) : EditorEvent
     data class AddBatchExportRange(val label: String, val startMs: Long, val endMs: Long) : EditorEvent
     data class RemoveBatchExportRange(val rangeId: String) : EditorEvent
@@ -284,6 +287,7 @@ sealed interface EditorEvent {
         val quality: ExportQuality? = null,
         val frameRate: ExportFrameRate? = null,
         val bitrate: ExportBitrate? = null,
+        val codec: ExportCodec? = null,
     ) : EditorEvent
     data object CancelExport : EditorEvent
     data object DismissExportDone : EditorEvent

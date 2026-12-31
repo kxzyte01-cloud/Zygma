@@ -204,7 +204,7 @@ fun EditorPreviewStage(
             BoxWithConstraints(
                 modifier = Modifier
                     .aspectRatio(canvasRatio, matchHeightConstraintsFirst = true)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(canvasColor),
             ) {
                 val stageWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)

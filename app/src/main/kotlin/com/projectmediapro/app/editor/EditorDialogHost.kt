@@ -136,6 +136,7 @@ fun EditorDialogHost(
         return
     }
     val modalHeightFraction = when (dialog) {
+        EditorDialog.ExportQuality -> 0.86f
         is EditorDialog.Volume, EditorDialog.Voiceover, EditorDialog.AutoEdit -> 0.78f
         else -> 0.48f
     }

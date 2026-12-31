@@ -17,6 +17,7 @@ import com.projectmediapro.core.model.BeatSensitivity
 import com.projectmediapro.core.model.BeatMarker
 import com.projectmediapro.core.model.BeatSyncEngine
 import com.projectmediapro.core.model.ExportBitrate
+import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
 import com.projectmediapro.core.model.Project
@@ -743,12 +744,14 @@ class EditorExportCoordinator(
         quality: ExportQuality,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
+        codec: ExportCodec? = null,
     ) {
         store.transition(keepActiveDialog = true, undoable = false) { project ->
             val updated = project.copy(
                 exportQuality = quality,
                 exportFrameRate = frameRate ?: project.exportFrameRate,
                 exportBitrate = bitrate ?: project.exportBitrate,
+                exportCodec = codec ?: project.exportCodec,
             )
             updated.takeIf { it != project }
         }
@@ -759,6 +762,7 @@ class EditorExportCoordinator(
         quality: ExportQuality?,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
+        codec: ExportCodec? = null,
     ) {
         cancellingExportJob?.join()
         cancellingExportJob = null
@@ -768,11 +772,12 @@ class EditorExportCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
             return
         }
-        if (quality != null || frameRate != null || bitrate != null) {
+        if (quality != null || frameRate != null || bitrate != null || codec != null) {
             selectExportQuality(
                 quality = quality ?: loaded.project.exportQuality,
                 frameRate = frameRate,
                 bitrate = bitrate,
+                codec = codec,
             )
         }
         val freshLoaded = store.loadedOrNull ?: return
@@ -944,6 +949,7 @@ class EditorExportCoordinator(
         quality: ExportQuality?,
         frameRate: ExportFrameRate?,
         bitrate: ExportBitrate?,
+        codec: ExportCodec? = null,
     ) {
         cancellingExportJob?.join()
         cancellingExportJob = null
@@ -959,11 +965,12 @@ class EditorExportCoordinator(
             store.updateLoaded { it.copy(error = EditorError.EXPORT_NOTHING) }
             return
         }
-        if (quality != null || frameRate != null || bitrate != null) {
+        if (quality != null || frameRate != null || bitrate != null || codec != null) {
             selectExportQuality(
                 quality = quality ?: loaded.project.exportQuality,
                 frameRate = frameRate,
                 bitrate = bitrate,
+                codec = codec,
             )
         }
         val freshLoaded = store.loadedOrNull ?: return

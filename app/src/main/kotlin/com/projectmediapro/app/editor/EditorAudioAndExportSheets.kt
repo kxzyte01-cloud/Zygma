@@ -72,6 +72,33 @@ import com.projectmediapro.core.model.Clip
 import com.projectmediapro.core.model.ClipVisualEffects
 import com.projectmediapro.core.model.SilenceDetectionConfig
 import com.projectmediapro.core.model.SilenceDetectionMode
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import com.projectmediapro.app.data.export.ExportResolutionPlanner
+import com.projectmediapro.app.playback.DeviceMemoryBudget
+import com.projectmediapro.core.designsystem.theme.MediaProShapes
+import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
+import com.projectmediapro.core.designsystem.theme.ZygmaSafeGreen
+import com.projectmediapro.core.designsystem.theme.ZygmaWarningAmber
+import com.projectmediapro.core.designsystem.theme.ZygmaWarningAmberContainer
+import com.projectmediapro.core.model.ExportCodec
 import com.projectmediapro.core.model.ExportBitrate
 import com.projectmediapro.core.model.ExportFrameRate
 import com.projectmediapro.core.model.ExportQuality
@@ -1064,6 +1091,7 @@ internal fun VoiceoverSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ExportQualitySheet(
     loaded: EditorUiState.Loaded,
@@ -1071,6 +1099,7 @@ internal fun ExportQualitySheet(
     onEvent: (EditorEvent) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     val project = loaded.project
     val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val totalMs = project.timelineDurationMs()
@@ -1079,7 +1108,65 @@ internal fun ExportQualitySheet(
 
     var quality by remember(project.exportQuality) { mutableStateOf(project.exportQuality) }
     var frameRate by remember(project.exportFrameRate) { mutableStateOf(project.exportFrameRate) }
+    var codec by remember(project.exportCodec) { mutableStateOf(project.exportCodec) }
     var bitrate by remember(project.exportBitrate) { mutableStateOf(project.exportBitrate) }
+
+    val isDirty = quality != ExportQuality.FULL_HD_1080P ||
+        frameRate != ExportFrameRate.AUTO ||
+        codec != ExportCodec.H264 ||
+        bitrate != ExportBitrate.STANDARD
+
+    val previewProject = remember(project, quality, frameRate, codec, bitrate) {
+        project.copy(
+            exportQuality = quality,
+            exportFrameRate = frameRate,
+            exportCodec = codec,
+            exportBitrate = bitrate,
+        )
+    }
+    val plannedSpec = remember(previewProject) { ExportResolutionPlanner.plan(previewProject) }
+    val estimatedBytes = remember(plannedSpec, totalMs) {
+        ExportResolutionPlanner.estimateOutputBytes(plannedSpec, totalMs)
+    }
+    val requiredBytes = remember(previewProject, totalMs) {
+        ExportResolutionPlanner.requiredExportBytes(previewProject, totalMs)
+    }
+    val ramTier = remember(context) { DeviceMemoryBudget.resolve(context).ramTier }
+    val ramAssessment = remember(quality, frameRate, codec, ramTier) {
+        ExportTelemetryMath.evaluateRamSafety(quality, frameRate, codec, ramTier)
+    }
+    val estTimeRange = remember(totalMs, quality, frameRate, codec, ramTier) {
+        ExportTelemetryMath.estimateExportSeconds(totalMs, quality, frameRate, codec, ramTier)
+    }
+    val storageStatus by produceState(
+        initialValue = ExportTelemetryMath.computeStorageStatus(
+            freeBytes = requiredBytes,
+            totalBytes = requiredBytes.coerceAtLeast(1L),
+            requiredBytes = requiredBytes,
+        ),
+        key1 = context,
+        key2 = requiredBytes,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val dir = context.cacheDir ?: context.filesDir
+            val freeBytes = runCatching { dir.usableSpace }.getOrDefault(0L)
+            val totalBytes = runCatching { dir.totalSpace }.getOrDefault(0L)
+            ExportTelemetryMath.computeStorageStatus(
+                freeBytes = freeBytes,
+                totalBytes = totalBytes,
+                requiredBytes = requiredBytes,
+            )
+        }
+    }
+
+    val segmentedColors = SegmentedButtonDefaults.colors(
+        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+        inactiveContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    )
 
     var rangeStartMs by remember(project.id, totalMs) { mutableLongStateOf(0L) }
     var rangeEndMs by remember(project.id, totalMs) {
@@ -1100,79 +1187,383 @@ internal fun ExportQualitySheet(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
+            .navigationBarsPadding()
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SheetHeaderRow(title = "Export Video", onDismiss = onDismiss)
-
-        Text("Resolution", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportQuality.entries, key = { it.name }) { q ->
-                FilterChip(
-                    selected = quality == q,
-                    onClick = { quality = q },
-                    label = { Text(q.name.replace('_', ' ')) },
-                )
-            }
-        }
-
-        Text("Frame Rate", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportFrameRate.entries, key = { it.name }) { fps ->
-                FilterChip(
-                    selected = frameRate == fps,
-                    onClick = { frameRate = fps },
-                    label = { Text(fps.name.replace('_', ' ')) },
-                )
-            }
-        }
-
-        Text("Bitrate", style = MaterialTheme.typography.labelMedium)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(items = ExportBitrate.entries, key = { it.name }) { br ->
-                FilterChip(
-                    selected = bitrate == br,
-                    onClick = { bitrate = br },
-                    label = { Text(br.name.replace('_', ' ')) },
-                )
-            }
-        }
-
+        // Header row: Export title + Reset (disabled when already default) + Close
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            OutlinedButton(
-                onClick = {
-                    onEvent(
-                        EditorEvent.SelectExportQuality(
-                            quality = quality,
-                            frameRate = frameRate,
-                            bitrate = bitrate,
-                        ),
+            Text(
+                text = "Export",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(
+                    enabled = isDirty && !loaded.isBusy,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    onClick = {
+                        quality = ExportQuality.FULL_HD_1080P
+                        frameRate = ExportFrameRate.AUTO
+                        codec = ExportCodec.H264
+                        bitrate = ExportBitrate.STANDARD
+                    },
+                ) {
+                    Text("Reset")
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close export sheet",
                     )
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Save Preset")
+                }
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            Button(
-                onClick = {
-                    onEvent(
-                        EditorEvent.StartExport(
-                            quality = quality,
-                            frameRate = frameRate,
-                            bitrate = bitrate,
-                        ),
+        }
+
+        // Compact Output Summary Card
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${project.title.ifBlank { "Untitled Edit" }} · ${plannedSpec.width}×${plannedSpec.height}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                },
-                enabled = !loaded.isBusy,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Export Now")
+                    Text(
+                        text = "${project.canvasAspect.displayLabel} · MP4 · HW Encoded · ${ExportTelemetryMath.formatBitrateMbps(plannedSpec)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    Text(
+                        text = TimeFormat.standard(totalMs),
+                        style = MediaProTimecodeStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                }
             }
+        }
+
+        // 1. Resolution Segmented Row
+        Text("Resolution", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ExportQuality.entries.forEachIndexed { index, q ->
+                SegmentedButton(
+                    selected = quality == q,
+                    onClick = { quality = q },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = ExportQuality.entries.size),
+                    colors = segmentedColors,
+                    icon = {},
+                    label = {
+                        Text(
+                            text = ExportTelemetryMath.qualityLabel(q),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+
+        // 2. Frame Rate Segmented Row
+        Text("Frame Rate", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ExportFrameRate.entries.forEachIndexed { index, fps ->
+                SegmentedButton(
+                    selected = frameRate == fps,
+                    onClick = { frameRate = fps },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = ExportFrameRate.entries.size),
+                    colors = segmentedColors,
+                    icon = {},
+                    label = {
+                        Text(
+                            text = ExportTelemetryMath.frameRateLabel(fps),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+
+        // 3. Codec Segmented Row
+        Text("Codec", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ExportCodec.entries.forEachIndexed { index, c ->
+                SegmentedButton(
+                    selected = codec == c,
+                    onClick = { codec = c },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = ExportCodec.entries.size),
+                    colors = segmentedColors,
+                    icon = {},
+                    label = {
+                        Text(
+                            text = ExportTelemetryMath.codecLabel(c),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+
+        // 4. Quality / Bitrate Segmented Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Quality", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = String.format(Locale.US, "~%.1f Mbps", plannedSpec.videoBitrateBps / 1_000_000.0),
+                style = MediaProTimecodeStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            ExportBitrate.entries.forEachIndexed { index, br ->
+                SegmentedButton(
+                    selected = bitrate == br,
+                    onClick = { bitrate = br },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = ExportBitrate.entries.size),
+                    colors = segmentedColors,
+                    icon = {},
+                    label = {
+                        Text(
+                            text = ExportTelemetryMath.bitrateLabel(br),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
+        }
+
+        // Progressive disclosure guardrail banner (only when RAM or storage headroom is tight)
+        if (!ramAssessment.isSafe || !storageStatus.hasEnoughSpace) {
+            val alertText = if (!storageStatus.hasEnoughSpace) {
+                "Low device storage (${storageStatus.freeLabel} free). Free up space or choose Small quality before exporting."
+            } else {
+                ramAssessment.warningMessage.orEmpty()
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ZygmaWarningAmberContainer,
+                border = BorderStroke(1.dp, ZygmaWarningAmber.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = ZygmaWarningAmber,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = alertText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        // Live Telemetry & Storage Card
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SaveAlt,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Est. Size & Time",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "${ExportTelemetryMath.formatBytes(estimatedBytes)} · ${ExportTelemetryMath.formatExportTimeRange(estTimeRange)}",
+                        style = MediaProTimecodeStyle,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (ramAssessment.isSafe) Icons.Rounded.VerifiedUser else Icons.Rounded.Memory,
+                            contentDescription = null,
+                            tint = if (ramAssessment.isSafe) ZygmaSafeGreen else ZygmaWarningAmber,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Est. Peak RAM",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = ramAssessment.badgeLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (ramAssessment.isSafe) ZygmaSafeGreen else ZygmaWarningAmber,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Device Storage",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "${storageStatus.freeLabel} free / ${storageStatus.totalLabel}",
+                        style = MediaProTimecodeStyle,
+                        color = if (storageStatus.hasEnoughSpace) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                LinearProgressIndicator(
+                    progress = { storageStatus.usedFraction },
+                    color = if (storageStatus.hasEnoughSpace) ZygmaSafeGreen else MaterialTheme.colorScheme.error,
+                    trackColor = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(MediaProShapes.Pill),
+                )
+            }
+        }
+
+        // Primary Full-Width Crimson CTA + Secondary Save Preset
+        Button(
+            onClick = {
+                onEvent(
+                    EditorEvent.StartExport(
+                        quality = quality,
+                        frameRate = frameRate,
+                        bitrate = bitrate,
+                        codec = codec,
+                    ),
+                )
+            },
+            enabled = !loaded.isBusy,
+            shape = MediaProShapes.Pill,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FileUpload,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Save to Device", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        }
+
+        OutlinedButton(
+            onClick = {
+                onEvent(
+                    EditorEvent.SelectExportQuality(
+                        quality = quality,
+                        frameRate = frameRate,
+                        bitrate = bitrate,
+                        codec = codec,
+                    ),
+                )
+                onDismiss()
+            },
+            shape = MediaProShapes.Pill,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp),
+        ) {
+            Text("Save Preset Only")
         }
 
         if (canBatch) {
@@ -1345,10 +1736,12 @@ internal fun ExportQualitySheet(
                                 quality = quality,
                                 frameRate = frameRate,
                                 bitrate = bitrate,
-                                ),
+                                codec = codec,
+                            ),
                         )
                     },
                     enabled = !loaded.isBusy,
+                    shape = MediaProShapes.Pill,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Export Batch (${loaded.batchExportRanges.size})")

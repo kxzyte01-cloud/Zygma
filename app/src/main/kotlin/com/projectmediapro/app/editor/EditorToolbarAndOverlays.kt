@@ -5,7 +5,9 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.border
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -402,8 +405,10 @@ fun EditorBottomToolbar(
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth(),
+        tonalElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (isVideoSelected && showMoreTools) {
@@ -473,7 +478,16 @@ fun EditorBottomToolbar(
                     }
                 }
             }
-            key(selected != null, resolvedCategory) {
+            val dockModeKey = "${selected?.trackType?.name ?: "ROOT"}_${loaded.isCaptionsSelected}_${loaded.selectedNewsOverlayId != null}_${if (showMoreTools) resolvedCategory.name else "QUICK"}"
+            AnimatedContent(
+                targetState = dockModeKey to actions,
+                contentKey = { it.first },
+                transitionSpec = {
+                    fadeIn(MediaProMotionSpecs.smoothEnter(MediaProMotionDuration.BaseMs)) togetherWith
+                        fadeOut(MediaProMotionSpecs.quickExit(MediaProMotionDuration.QuickMs))
+                },
+                label = "editor_bottom_dock_mode",
+            ) { (_, dockActions) ->
             val listState = rememberLazyListState()
             val canScrollForward by remember(listState) {
                 derivedStateOf { listState.canScrollForward }
@@ -492,7 +506,7 @@ fun EditorBottomToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     items(
-                        items = actions,
+                        items = dockActions,
                         key = { it.id },
                     ) { item ->
                         Column(
