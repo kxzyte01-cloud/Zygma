@@ -72,7 +72,7 @@ jobs:
                       ):
                           print(f"Skipping unsafe or metadata entry: {raw_name}")
                           continue
-                      if norm.startswith(".git/") or norm.startswith(".github/workflows/"):
+                      if norm.startswith(".git/") or norm.startswith(".github/"):
                           print(f"Skipping protected path (must be updated manually): {norm}")
                           continue
                       if norm in seen_paths:
@@ -80,7 +80,11 @@ jobs:
                       seen_paths.add(norm)
 
                       if norm == ".delete-files.txt":
-                          raw_list = zf.read(info).decode("utf-8", errors="replace")
+                          with zf.open(info, "r") as del_src:
+                              raw_bytes = del_src.read(1024 * 1024 + 1)
+                          if len(raw_bytes) > 1024 * 1024:
+                              raise SystemExit(f"Delete list exceeded 1 MiB limit in {zp}")
+                          raw_list = raw_bytes.decode("utf-8", errors="replace")
                           for line in raw_list.splitlines():
                               target = line.strip().replace("\\", "/")
                               if not target or target.startswith("#"):
