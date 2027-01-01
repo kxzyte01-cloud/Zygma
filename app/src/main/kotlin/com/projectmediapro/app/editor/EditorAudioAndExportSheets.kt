@@ -260,6 +260,7 @@ internal fun VolumeSheet(
                     selected = eqPreset == preset,
                     onClick = { eqPreset = preset },
                     label = { Text(preset.name.replace('_', ' ')) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -289,6 +290,7 @@ internal fun VolumeSheet(
                     selected = kotlin.math.abs(voiceDenoise - level) < 0.04f,
                     onClick = { voiceDenoise = level },
                     label = { Text(label) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -317,6 +319,7 @@ internal fun VolumeSheet(
                     selected = kotlin.math.abs(pitchSemitones - semi) < 0.25f,
                     onClick = { pitchSemitones = semi },
                     label = { Text(label) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -369,6 +372,7 @@ internal fun VolumeSheet(
                     selected = sweepMode == mode,
                     onClick = { sweepMode = mode },
                     label = { Text(mode.name) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -570,11 +574,13 @@ internal fun SilenceCutSheet(
                     selected = scan.detectionMode == SilenceDetectionMode.SMART_SPEECH,
                     onClick = { onEvent(EditorEvent.UpdateSilenceDetectionMode(SilenceDetectionMode.SMART_SPEECH)) },
                     label = { Text("Smart Speech") },
+                    colors = studioSheetChipColors(),
                 )
                 FilterChip(
                     selected = scan.detectionMode == SilenceDetectionMode.MANUAL_DB,
                     onClick = { onEvent(EditorEvent.UpdateSilenceDetectionMode(SilenceDetectionMode.MANUAL_DB)) },
                     label = { Text("Manual dB") },
+                    colors = studioSheetChipColors(),
                 )
             }
             if (scan.detectionMode == SilenceDetectionMode.SMART_SPEECH) {
@@ -618,6 +624,7 @@ internal fun SilenceCutSheet(
                         selected = seg.selected,
                         onClick = { onEvent(EditorEvent.ToggleSilenceSegment(seg.id)) },
                         label = { Text("${TimeFormat.standard(seg.startMs)}–${TimeFormat.standard(seg.endMs)}") },
+                        colors = studioSheetChipColors(),
                     )
                 }
             }
@@ -908,12 +915,14 @@ internal fun VoiceoverSheet(
                 enabled = !isRecording && !isTransitioning && !isSynthesizingDub,
                 onClick = { dubMode = false },
                 label = { Text("Record Mic") },
+                colors = studioSheetChipColors(),
             )
             FilterChip(
                 selected = dubMode,
                 enabled = !isRecording && !isTransitioning && !isSynthesizingDub,
                 onClick = { dubMode = true },
                 label = { Text("Offline Dub") },
+                colors = studioSheetChipColors(),
             )
         }
 
@@ -1001,6 +1010,7 @@ internal fun VoiceoverSheet(
                             dubPitch = preset.pitch
                         },
                         label = { Text(preset.label) },
+                        colors = studioSheetChipColors(),
                     )
                 }
             }
@@ -1107,7 +1117,6 @@ internal fun ExportQualitySheet(
 ) {
     val context = LocalContext.current
     val project = loaded.project
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val totalMs = project.timelineDurationMs()
     val minDurMs = TimelineRangeSlicer.MIN_RANGE_DURATION_MS
     val canBatch = totalMs >= minDurMs
@@ -1463,6 +1472,7 @@ internal fun ExportQualitySheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1476,12 +1486,17 @@ internal fun ExportQualitySheet(
                             text = stringResource(R.string.export_est_size_time),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${ExportTelemetryMath.formatBytes(estimatedBytes)} · ${ExportTelemetryMath.formatExportTimeRange(estTimeRange)}",
                         style = MediaProTimecodeStyle,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -1491,6 +1506,7 @@ internal fun ExportQualitySheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1504,12 +1520,17 @@ internal fun ExportQualitySheet(
                             text = stringResource(R.string.export_est_peak_ram),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = ramAssessment.badgeLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = if (ramAssessment.isSafe) safeAccentColor else warningAccentColor,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -1554,6 +1575,7 @@ internal fun ExportQualitySheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -1567,12 +1589,17 @@ internal fun ExportQualitySheet(
                             text = stringResource(R.string.export_device_storage),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${storageStatus.freeLabel} free / ${storageStatus.totalLabel}",
                         style = MediaProTimecodeStyle,
                         color = if (storageStatus.hasEnoughSpace) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -1658,11 +1685,7 @@ internal fun ExportQualitySheet(
                     text = "Multi-Range Batch Export",
                     style = MaterialTheme.typography.titleSmall,
                 )
-                Text(
-                    text = "Playhead ${TimeFormat.precise(playheadMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                PlayheadTimecodeLabel(playheadFlow = playheadFlow)
             }
 
             OutlinedTextField(
@@ -1708,7 +1731,7 @@ internal fun ExportQualitySheet(
                 OutlinedButton(
                     onClick = {
                         val maxStart = (totalMs - minDurMs).coerceAtLeast(0L)
-                        val clampedIn = playheadMs.coerceIn(0L, maxStart)
+                        val clampedIn = playheadFlow.value.coerceIn(0L, maxStart)
                         rangeStartMs = clampedIn
                         if (rangeEndMs < clampedIn + minDurMs) {
                             rangeEndMs = (clampedIn + minDurMs).coerceAtMost(totalMs)
@@ -1721,7 +1744,7 @@ internal fun ExportQualitySheet(
                 OutlinedButton(
                     onClick = {
                         val minEnd = minDurMs.coerceAtMost(totalMs)
-                        val clampedOut = playheadMs.coerceIn(minEnd, totalMs)
+                        val clampedOut = playheadFlow.value.coerceIn(minEnd, totalMs)
                         rangeEndMs = clampedOut
                         if (rangeStartMs > clampedOut - minDurMs) {
                             rangeStartMs = (clampedOut - minDurMs).coerceAtLeast(0L)
@@ -1771,8 +1794,10 @@ internal fun ExportQualitySheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     loaded.batchExportRanges.forEach { range ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            tonalElevation = 2.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            tonalElevation = 0.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -1859,6 +1884,7 @@ internal fun CanvasSheet(
                     selected = aspect == item,
                     onClick = { aspect = item },
                     label = { Text(item.displayLabel) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -1870,6 +1896,7 @@ internal fun CanvasSheet(
                     selected = bg == item,
                     onClick = { bg = item },
                     label = { Text(item.name.replace('_', ' ')) },
+                    colors = studioSheetChipColors(),
                 )
             }
         }
@@ -1892,6 +1919,7 @@ internal fun CanvasSheet(
                         selected = customColorArgb == argb,
                         onClick = { customColorArgb = argb },
                         label = { Text(label) },
+                        colors = studioSheetChipColors(),
                     )
                 }
             }
@@ -1904,4 +1932,14 @@ internal fun CanvasSheet(
             Text("Apply Canvas")
         }
     }
+}
+
+@Composable
+private fun PlayheadTimecodeLabel(playheadFlow: StateFlow<Long>) {
+    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    Text(
+        text = "Playhead ${TimeFormat.precise(playheadMs)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

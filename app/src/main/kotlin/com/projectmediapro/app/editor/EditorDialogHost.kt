@@ -150,6 +150,8 @@ fun EditorDialogHost(
     ModalBottomSheet(
         onDismissRequest = { if (!dismissLocked) dismiss() },
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 0.dp,
         scrimColor = Color.Black.copy(alpha = 0.48f),
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -495,6 +497,7 @@ internal fun BeatsSheet(
                             )
                         },
                         label = { Text(beatDetectionModeLabel(mode)) },
+                        colors = studioSheetChipColors(),
                     )
                 }
             }
@@ -519,6 +522,7 @@ internal fun BeatsSheet(
                             )
                         },
                         label = { Text(beatSensitivityLabel(sens), style = MaterialTheme.typography.labelSmall) },
+                        colors = studioSheetChipColors(),
                     )
                 }
                 item(key = "beat_drum_focus") {
@@ -542,6 +546,7 @@ internal fun BeatsSheet(
                             )
                         },
                         label = { Text("Drum Focus", style = MaterialTheme.typography.labelSmall) },
+                        colors = studioSheetChipColors(),
                     )
                 }
             }
@@ -714,6 +719,7 @@ internal fun BeatsSheet(
                                 enabled = canMutate,
                                 onClick = { onEvent(EditorEvent.ApplyBeatEffectToAll(kind)) },
                                 label = { Text(beatEffectLabel(kind)) },
+                                colors = studioSheetChipColors(),
                             )
                         }
                     }
@@ -776,6 +782,7 @@ internal fun BeatsSheet(
                                     enabled = canMutate,
                                     onClick = { onEvent(EditorEvent.UpdateBeatMarkerEffect(marker.id, kind)) },
                                     label = { Text(beatEffectLabel(kind), style = MaterialTheme.typography.labelSmall) },
+                                    colors = studioSheetChipColors(),
                                 )
                             }
                         }

@@ -1,5 +1,6 @@
 package com.projectmediapro.app.editor
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -124,6 +126,7 @@ fun AutoEditSheet(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         },
+                        colors = studioSheetChipColors(),
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
@@ -131,8 +134,10 @@ fun AutoEditSheet(
 
             // Selected vibe summary + live deterministic preview metrics
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -170,7 +175,7 @@ fun AutoEditSheet(
                 }
             }
 
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             AutoEditToggleRow(
                 label = stringResource(R.string.editor_auto_edit_sync_beats),
@@ -230,6 +235,11 @@ fun AutoEditSheet(
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -240,6 +250,7 @@ fun AutoEditSheet(
                 Button(
                     onClick = { onApply(options) },
                     enabled = preview.clipCountBefore > 0 && preview.willChange,
+                    shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1.4f)
