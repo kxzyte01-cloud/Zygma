@@ -276,4 +276,9 @@
     <string name="export_device_storage">Device Storage</string>
     <string name="export_save_to_device">Save to Device</string>
     <string name="export_save_preset_only">Save Preset Only</string>
+    <!-- Pass H: Hardware Encoder Capability Gating -->
+    <string name="export_encoder_label">Hardware Encoder</string>
+    <string name="export_hw_encoded_tag">HW Encoded</string>
+    <string name="export_sw_encoded_tag">SW Encoded</string>
+    <string name="export_unsupported_tag">Exceeds HW Limit</string>
 </resources>

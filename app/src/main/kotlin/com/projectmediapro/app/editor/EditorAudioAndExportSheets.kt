@@ -95,7 +95,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import com.projectmediapro.app.R
+import com.projectmediapro.app.data.export.AndroidHardwareEncoderProbe
+import com.projectmediapro.app.data.export.DeviceEncoderCapabilities
 import com.projectmediapro.app.data.export.ExportResolutionPlanner
+import com.projectmediapro.app.data.export.HardwareEncoderCapabilityEvaluator
 import com.projectmediapro.app.playback.DeviceMemoryBudget
 import com.projectmediapro.core.designsystem.theme.MediaProShapes
 import com.projectmediapro.core.designsystem.theme.MediaProTimecodeStyle
@@ -1138,6 +1141,21 @@ internal fun ExportQualitySheet(
     val ramAssessment = remember(quality, frameRate, codec, ramTier) {
         ExportTelemetryMath.evaluateRamSafety(quality, frameRate, codec, ramTier)
     }
+    val encoderCaps by produceState(
+        initialValue = DeviceEncoderCapabilities.UNKNOWN_ASSUME_SUPPORTED,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            AndroidHardwareEncoderProbe.probe()
+        }
+    }
+    val encoderAssessment = remember(encoderCaps, quality, frameRate, codec) {
+        HardwareEncoderCapabilityEvaluator.assessSelection(
+            capabilities = encoderCaps,
+            quality = quality,
+            frameRate = frameRate,
+            codec = codec,
+        )
+    }
     val estTimeRange = remember(totalMs, quality, frameRate, codec, ramTier) {
         ExportTelemetryMath.estimateExportSeconds(totalMs, quality, frameRate, codec, ramTier)
     }
@@ -1257,8 +1275,13 @@ internal fun ExportQualitySheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val encoderSummaryTag = when {
+                        !encoderAssessment.isSupported -> stringResource(R.string.export_unsupported_tag)
+                        encoderAssessment.isHardwareAccelerated -> stringResource(R.string.export_hw_encoded_tag)
+                        else -> stringResource(R.string.export_sw_encoded_tag)
+                    }
                     Text(
-                        text = "${project.canvasAspect.displayLabel} · MP4 · HW Encoded · ${ExportTelemetryMath.formatBitrateMbps(plannedSpec)}",
+                        text = "${project.canvasAspect.displayLabel} · MP4 · $encoderSummaryTag · ${ExportTelemetryMath.formatBitrateMbps(plannedSpec)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1379,13 +1402,19 @@ internal fun ExportQualitySheet(
             }
         }
 
-        // Progressive disclosure guardrail banner (only when RAM or storage headroom is tight)
-        if (!ramAssessment.isSafe || !storageStatus.hasEnoughSpace) {
-            val alertText = if (!storageStatus.hasEnoughSpace) {
+        // Progressive disclosure guardrail banner (storage > HW encoder limits > RAM headroom > SW fallback)
+        val alertText = when {
+            !storageStatus.hasEnoughSpace ->
                 "Low device storage (${storageStatus.freeLabel} free). Free up space or choose Small quality before exporting."
-            } else {
+            !encoderAssessment.isSupported ->
+                encoderAssessment.warningMessage.orEmpty()
+            !ramAssessment.isSafe ->
                 ramAssessment.warningMessage.orEmpty()
-            }
+            !encoderAssessment.isHardwareAccelerated ->
+                encoderAssessment.warningMessage.orEmpty()
+            else -> null
+        }
+        if (alertText != null) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = warningContainerColor,
@@ -1481,6 +1510,41 @@ internal fun ExportQualitySheet(
                         text = ramAssessment.badgeLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = if (ramAssessment.isSafe) safeAccentColor else warningAccentColor,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val encoderHealthy = encoderAssessment.isSupported && encoderAssessment.isHardwareAccelerated
+                    Row(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (encoderHealthy) Icons.Rounded.VerifiedUser else Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = if (encoderHealthy) safeAccentColor else warningAccentColor,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.export_encoder_label),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = encoderAssessment.badgeLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (encoderHealthy) safeAccentColor else warningAccentColor,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
