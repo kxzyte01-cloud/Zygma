@@ -1,6 +1,6 @@
-# Dependencies (v1.0.0)
+# Dependencies — Zygma
 
-Every third-party plugin and runtime library pinned in `gradle/libs.versions.toml` is listed below. All dependencies use open-source licenses compatible with Apache License 2.0.
+Every third-party plugin and runtime library pinned in `gradle/libs.versions.toml` is listed below. All third-party dependencies use permissive open-source licenses compatible with Zygma's **GNU General Public License v3.0**.
 
 ## Build & Compiler Plugins
 
@@ -13,25 +13,23 @@ Every third-party plugin and runtime library pinned in `gradle/libs.versions.tom
 
 ## Runtime Libraries
 
-| Name | Artifact Group | Version | License | Purpose |
-| :--- | :--- | :--- | :--- | :--- |
-| AndroidX Core KTX | `androidx.core:core-ktx` | `1.13.1` | Apache-2.0 | Idiomatic Kotlin extensions for Android framework APIs. |
-| Jetpack Compose BOM | `androidx.compose:compose-bom` | `2024.06.00` | Apache-2.0 | Material 3 UI, Foundation, Graphics, and Runtime. |
-| Activity Compose | `androidx.activity:activity-compose` | `1.9.1` | Apache-2.0 | Compose Activity hosting and Photo Picker / SAF contracts. |
-| Lifecycle Runtime & Compose | `androidx.lifecycle:*` | `2.8.4` | Apache-2.0 | `ViewModel` and `collectAsStateWithLifecycle()`. |
-| Navigation Compose | `androidx.navigation:navigation-compose` | `2.7.7` | Apache-2.0 | Single-activity Compose navigation graph (`AppNavHost`). |
-| DataStore Preferences | `androidx.datastore:datastore-preferences` | `1.1.1` | Apache-2.0 | Local theme preference persistence. |
-| AndroidX Media3 | `androidx.media3:*` | `1.4.1` | Apache-2.0 | `ExoPlayer` live preview, `Transformer` export, and GL/Audio effects. |
-| KotlinX Coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` | `1.8.1` | Apache-2.0 | Structured concurrency for I/O, export, and background tasks. |
-| KotlinX Serialization JSON | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.6.3` | Apache-2.0 | Schema-versioned local JSON persistence for projects, templates, and captions. |
-| Apache Commons Compress | `org.apache.commons:commons-compress` | `1.26.2` | Apache-2.0 | Verified offline `.tar.bz2` model archive extraction. |
-| AndroidX Graphics Shapes | `androidx.graphics:graphics-shapes` | `1.0.1` | Apache-2.0 | Rounded polygon and morphing shape geometry. |
-| sherpa-onnx | `com.k2fsa.sherpa.onnx` (prebuilt AAR) | `1.12.x` | Apache-2.0 | Optional on-device offline ASR, VAD, and stem separation runtime. |
-
-## Test Libraries
-
 | Name | Artifact | Version | License | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| JUnit 4 | `junit:junit` | `4.13.2` | EPL-1.0 | Pure JVM unit tests in `:core:model` and `:app`. |
-| Coroutines Test | `org.jetbrains.kotlinx:kotlinx-coroutines-test` | `1.8.1` | Apache-2.0 | Deterministic `runTest` / `UnconfinedTestDispatcher` ViewModel tests. |
-| AndroidX Test / Espresso | `androidx.test.ext:junit` / `espresso-core` | `1.2.1` / `3.6.1` | Apache-2.0 | Instrumentation test runner configuration. |
+| AndroidX Core KTX | `androidx.core:core-ktx` | `1.13.1` | Apache-2.0 | Kotlin extensions for Android framework APIs. |
+| Jetpack Compose BOM | `androidx.compose:compose-bom` | `2024.06.00` | Apache-2.0 | Material 3 (`1.2.1`), UI, Foundation, Graphics, and Animation. |
+| Activity Compose | `androidx.activity:activity-compose` | `1.9.1` | Apache-2.0 | Compose Activity hosting and Photo Picker / SAF contracts. |
+| Lifecycle Runtime & ViewModel Compose | `androidx.lifecycle:lifecycle-runtime-ktx`, `lifecycle-runtime-compose`, `lifecycle-viewmodel-compose` | `2.8.4` | Apache-2.0 | Lifecycle-aware `StateFlow` collection (`collectAsStateWithLifecycle`) and ViewModels. |
+| Navigation Compose | `androidx.navigation:navigation-compose` | `2.7.7` | Apache-2.0 | Multi-screen navigation and symmetric bottom-bar tab state restoration. |
+| DataStore Preferences | `androidx.datastore:datastore-preferences` | `1.1.1` | Apache-2.0 | Local theme and settings persistence. |
+| AndroidX Graphics Shapes | `androidx.graphics:graphics-shapes` | `1.0.1` | Apache-2.0 | Morphing vector polygon shapes for overlays and masks. |
+| AndroidX Media3 | `androidx.media3:media3-exoplayer`, `media3-transformer`, `media3-effect` | `1.4.1` | Apache-2.0 | Offline playback, OpenGL ES effects, and hardware MP4 export. |
+| Kotlinx Coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-core`, `kotlinx-coroutines-android` | `1.8.1` | Apache-2.0 | Structured concurrency for export, AI inference, and `MediaCodecList` probing. |
+| Kotlinx Serialization JSON | `org.jetbrains.kotlinx:kotlinx-serialization-json` | `1.6.3` | Apache-2.0 | Deterministic `schemaVersion = 1` project/template JSON serialization. |
+| Apache Commons Compress | `org.apache.commons:commons-compress` | `1.26.2` | Apache-2.0 | Bounded `.tar.bz2` extraction for SHA-256-verified offline ML models. |
+
+## Native Offline ML Dependencies (Bootstrapped via `scripts/fetch_native_deps.sh`)
+
+| Name | Version | License | Purpose |
+| :--- | :--- | :--- | :--- |
+| `sherpa-onnx` | `v2.0.2` (`arm64-v8a`) | Apache-2.0 | On-device ASR (SenseVoice, Parakeet, Omnilingual) and Silero VAD. |
+| ONNX Runtime C API | `v17` (`arm64-v8a`) | MIT | On-device `U-2-Netp` Auto Cutout, `Depth Anything V2 Small`, `GTCRN`, and vocal separation. |

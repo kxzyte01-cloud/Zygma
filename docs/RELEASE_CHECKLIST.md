@@ -1,20 +1,18 @@
-# Project Media Pro v1.0.0 — On-Device Smoke Test Checklist
+# Zygma — On-Device Smoke Test Checklist
 
-Run this 10-minute verification on a physical Android phone (API 26–36) using the APK built by GitHub Actions CI:
+Run this verification pass on a physical Android phone (API 26–36, ideally a 4 GB RAM device) using the APK built by GitHub Actions CI:
 
-1. **Home Screen & Project Management**
-   - Create a new project, import 2+ videos, return to Home, and confirm the project card shows its real thumbnail, aspect badge, duration, and clip count.
-   - Test **Search**, **Sort (Recent / A–Z)**, **Rename**, **Duplicate** (confirm copy keeps clips & captions), and **Delete**.
-2. **Core Editing, LUTs & Audio Studio**
-   - Trim/split a video clip, apply a viral LUT (`Misty Moss` / `Golden Sunset` / `Crimson Mood`) + motion transition, and verify live preview playback.
-   - Add an audio track, enable an Audio Studio EQ preset + **Auto-Duck**, and verify live audio preview.
-   - Verify **Undo** and **Redo** restore previous states cleanly.
-3. **Offline Captions & Viral Lyric Templates**
-   - Open Captions, generate/import captions (or sync script), switch between viral lyric templates (e.g., `Misty Kinetic`, `Crimson Zine`), and preview on the video stage.
-4. **Rich Custom Templates, Style DNA & Remix Drafts**
-   - In the Editor top-bar **Templates** menu, tap **Save as custom template** (mark video Replaceable, audio Locked).
-   - Open **Templates** from Home, verify the visual preview banner and category filter chips, and use your custom template with **Pick all videos at once**.
-   - Back in the Editor, test **Apply style from template** (confirm 1-tap Undo reverts it) and **Create remix draft** (`Rhythm Cut` — confirm original project stays untouched).
-5. **MP4 Export & Settings Storage Cleanup**
-   - Export a 1080p MP4 to Gallery and play it back in the device gallery app to verify A/V sync, LUTs, transitions, and captions.
-   - Open **Settings**, check **Storage & Cache**, tap **Clear export cache**, and verify the bundled Privacy Policy text.
+1. **Studio Home & Shared 3-Tab Navigation**
+   - Switch between **Studio**, **Templates**, and **Settings** via the persistent bottom navigation bar and confirm tab state is preserved cleanly in both **Dark** and **Light** themes.
+   - Create a project, import 2+ videos, return to Home, and verify the hero resume card, cached thumbnails, search/sort, rename, duplicate, and delete.
+2. **1-Tap Offline Auto-Edit & Core Editing**
+   - Open **Auto Edit** from the editor toolbar, test multiple vibes (`Fast Reel`, `Cinematic`, `Beat Drop`), apply, and verify 1-tap **Undo** restores the exact prior timeline.
+   - Trim/split clips, test Face-Lock tracking or Auto Cutout frozen matte, apply a LUT + transition, and verify smooth live preview playback.
+3. **Secondary Editor Sheets & Audio Studio**
+   - Open **Volume / Audio Studio**, **Silence Cut**, **Voiceover**, **Beats**, and **Canvas** sheets; confirm crisp Obsidian-Crimson chips, readable contrast in Dark & Light modes, and live audio preview with EQ/denoise/auto-duck.
+4. **Offline Captions & Templates**
+   - Import `.srt`/`.lrc` or run an installed offline `sherpa-onnx` model in Airplane Mode; verify grapheme-safe Text Range Animators and viral lyric styles in preview and export.
+   - Save a custom template, export/import a `.pmptemplate.zip`, and test **Apply style from template**.
+5. **Hardware-Gated MP4 Export & 360dp / 1.3x Font Check**
+   - Open **Export**, toggle `720p` / `1080p` / `4K`, `30fps` / `60fps`, and `H.264` / `HEVC`; confirm the **Hardware Encoder** row (`HW Encoded` / `SW Encoded` / `Exceeds HW Limit`), RAM headroom, and storage bar render without clipping at `1.0x` and `1.3x` system font scale.
+   - Export an MP4 to Gallery in Airplane Mode and play it back to verify A/V sync, shaders, and captions.

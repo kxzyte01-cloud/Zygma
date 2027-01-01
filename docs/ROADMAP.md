@@ -1,17 +1,12 @@
-# Project Media Pro Roadmap
+# Zygma Roadmap
 
-## v1.0.0 — Completed (Steps 0–42)
-- **Foundations & Shell (Steps 0–4):** Multi-module Gradle setup (`:app`, `:core:model`, `:core:designsystem`), `schemaVersion = 1` JSON storage, Media3 preview & hardware MP4 export.
-- **Core Editing & Templates (Steps 5–18):** Trim, split, reorder, speed, transform, crop, freeze frame, audio extraction, multi-track audio, PiP/GIF overlays, text overlays, beat detection, and offline `sherpa-onnx` Lyrics AI alignment.
-- **Pro Motion, Audio Studio & Viral Visualizers (Steps 19–32):** Sound-reactive beats, custom fonts, frame snapshots, portable `.zip` Template Packs, GLES 2.0 Optical Flow, speed ramps, pro motion transitions, overlay blend modes, RBJ biquad Audio Studio with live ExoPlayer preview and auto-ducking, 6 viral lyric templates, Rain-Glass font, and 3 viral LUTs.
-- **Custom Template Studio & 1.0 Release Hardening (Steps 33–42):**
-  - R8/ProGuard hardening (`isMinifyEnabled = true`, `isShrinkResources = true`) and 1-tap Project Duplicate (with media & caption cloning).
-  - Home Search, Sort, Rename, cached video thumbnails, and Aspect/Duration/Clip-Count metadata pills.
-  - Settings Storage Diagnostics, 1-tap Export Cache cleanup, and 1.0 Privacy Policy accuracy sync.
-  - Rich Custom Templates (**Save as custom template** directly from the Editor, **Apply Style DNA** with Undo, 1-tap Batch Clip Picker, visual preview cards with category filter chips, auto-applied looks on all 10 starters, and deterministic **Story / Rhythm / Minimal** Remix Drafts).
-  - Missing/0-byte corrupt media detection, preview exclusion, export pre-flight guard, and 1-tap undoable cleanup.
+## Shipped on `Project-Media-Pro---Application-Code`
+- **Foundations, Core Editing & Templates (v1.0.0 Core):** Multi-module Gradle architecture (`:app`, `:core:model`, `:core:designsystem`), `schemaVersion = 1` atomic JSON persistence, Media3 `1.4.1` preview & hardware MP4 export, custom templates (`.pmptemplate.zip`), portable project backups (`.pmp.zip`), 27 transitions, 47 kinetic/3D lyric styles, C++17 JNI DSP/ink engines, and opt-in SHA-256-pinned offline AI models (`U-2-Netp`, `Depth Anything V2 Small`, `GTCRN`, Spleeter/UVR, `sherpa-onnx v2.0.2`).
+- **Passes A–D (Pro Motion, Face-Lock, Roto & Hardening):** `BreakIterator` grapheme-cluster Text Range Animators, RTL/BiDi preview/export parity, `FaceTrackScanner` + parent-linked face-lock & face blur, `setSpeed` face-track timestamp rescaling, Layer Styles, Track Mattes, and `FrozenMatteStore` atomic `.zmat` roto caching.
+- **Pass F (1-Tap Offline Auto-Edit):** 5 deterministic offline vibes (`Fast Reel`, `Cinematic`, `Talking Head`, `Beat Drop`, `Vintage Vlog`) with beat-first pacing, smart clip trimming, alternating transitions, color looks, Ken Burns motion, audio fades, and animated captions.
+- **Pass E, Pass G & Pass S (Obsidian-Crimson Studio UI):** 2-token Obsidian-Crimson dark & light palette, Studio Home hero card, shared 3-tab `StudioBottomNavigationBar` (`Studio` / `Templates` / `Settings`), WCAG AA dual-theme contrast, `strings.xml` externalization, and unified flat Slate styling across all modal sheets and `DockedEditorPanel`s.
+- **Pass H (Real `MediaCodecList` Hardware Encoder Gating):** Cached API 26–36 safe `AndroidHardwareEncoderProbe` + pure-JVM `HardwareEncoderCapabilityEvaluator` surfacing live H.264/HEVC hardware acceleration, `HW Encoded` / `SW Encoded` / `Exceeds HW Limit` tags, and prioritized export guardrails.
 
-## v1.1 — Planned Post-Release
-- **Snap Cuts to Beats:** 1-tap beat-aligned clip trimming inside `BeatSyncSheet` using `OfflineBeatDetector`.
-- **1-Tap Motion Presets:** Ken Burns / Slow Zoom / Pan presets for video clips and still images.
-- **Portable Project Backup (`.pmp.zip`):** Shipped in `ProjectBackupCodec` — export and restore full self-contained projects (clips + captions) offline.
+## Planned Next
+- **Landing Page Upgrade (`docs/index.html`):** Full Obsidian-Crimson showcase covering Auto-Edit, hardware encoder gating, face-lock, roto cutout, and offline security guarantees.
+- **v1.1 Multi-Select Timeline & Desktop Exploration:** Multi-clip bulk selection (split/delete together) in `:core:model`, plus evaluating Compose Multiplatform Desktop sharing `:core:model`.
