@@ -33,6 +33,8 @@ import com.projectmediapro.core.model.TimelineSanitizer
 import com.projectmediapro.core.model.overlayClips
 import com.projectmediapro.core.model.textClips
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -62,7 +64,6 @@ internal fun CanvasDirectManipulationOverlay(
     onEvent: (EditorEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -75,17 +76,6 @@ internal fun CanvasDirectManipulationOverlay(
             topPx = 0f,
             widthPx = stageWidthPx.coerceAtLeast(1f),
             heightPx = stageHeightPx.coerceAtLeast(1f),
-        )
-    }
-
-    val hitBoxes = remember(loaded, playheadMs, liveOverride, stageWidthPx, stageHeightPx) {
-        buildVisibleHitBoxes(
-            loaded = loaded,
-            engine = engine,
-            playheadMs = playheadMs,
-            stageWidthPx = stageWidthPx,
-            stageHeightPx = stageHeightPx,
-            liveOverride = liveOverride,
         )
     }
 
@@ -110,8 +100,79 @@ internal fun CanvasDirectManipulationOverlay(
         }
     }
 
-    val selectedBox = remember(hitBoxes, selectedTarget) {
-        selectedTarget?.let { target -> hitBoxes.lastOrNull { it.target == target } }
+    val selectedStaticWindow: Pair<Long, Long>? = remember(selectedTarget, loaded.project) {
+        when (selectedTarget) {
+            is CanvasTransformTarget.OverlayClip -> {
+                val clip = loaded.project.findClipLocation(selectedTarget.clipId)?.clip
+                if (clip != null &&
+                    !clip.isVideo &&
+                    clip.keyframes.isEmpty() &&
+                    clip.animation?.isIdentity != false &&
+                    !clip.hasActiveParentLink
+                ) {
+                    val start = clip.startTimeMs.coerceAtLeast(0L)
+                    start to (start + TimelineSanitizer.effectiveDurationMs(clip))
+                } else {
+                    null
+                }
+            }
+            is CanvasTransformTarget.TextClip -> {
+                val clip = loaded.project.findClipLocation(selectedTarget.clipId)?.clip
+                if (clip != null &&
+                    clip.keyframes.isEmpty() &&
+                    clip.animation?.isIdentity != false &&
+                    !clip.hasActiveParentLink
+                ) {
+                    val start = clip.startTimeMs.coerceAtLeast(0L)
+                    start to (start + TimelineSanitizer.effectiveDurationMs(clip))
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+
+    // Subscribe to 60 Hz playhead ticks only when a dynamic/animated target is selected;
+    // static selected targets only recompose on enter/exit visibility boundaries, and idle playback is 0 Hz.
+    val selectedBox: CanvasHitBox? = if (selectedTarget == null) {
+        null
+    } else if (selectedStaticWindow != null) {
+        val (winStartMs, winEndMs) = selectedStaticWindow
+        val isVisibleFlow = remember(playheadFlow, winStartMs, winEndMs) {
+            playheadFlow
+                .map { ms -> ms >= winStartMs && ms < winEndMs }
+                .distinctUntilChanged()
+        }
+        val isVisible by isVisibleFlow.collectAsStateWithLifecycle(
+            initialValue = playheadFlow.value in winStartMs until winEndMs,
+        )
+        remember(loaded, isVisible, winStartMs, liveOverride, stageWidthPx, stageHeightPx, selectedTarget) {
+            if (!isVisible) {
+                null
+            } else {
+                buildVisibleHitBoxes(
+                    loaded = loaded,
+                    engine = engine,
+                    playheadMs = winStartMs,
+                    stageWidthPx = stageWidthPx,
+                    stageHeightPx = stageHeightPx,
+                    liveOverride = liveOverride,
+                ).lastOrNull { it.target == selectedTarget }
+            }
+        }
+    } else {
+        val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+        remember(loaded, playheadMs, liveOverride, stageWidthPx, stageHeightPx, selectedTarget) {
+            buildVisibleHitBoxes(
+                loaded = loaded,
+                engine = engine,
+                playheadMs = playheadMs,
+                stageWidthPx = stageWidthPx,
+                stageHeightPx = stageHeightPx,
+                liveOverride = liveOverride,
+            ).lastOrNull { it.target == selectedTarget }
+        }
     }
 
     val rotateStemPx = with(density) { 28.dp.toPx() }
@@ -120,6 +181,8 @@ internal fun CanvasDirectManipulationOverlay(
     val handleVisualRadiusPx = with(density) { 8.dp.toPx() }
     val deleteVisualRadiusPx = with(density) { 12.dp.toPx() }
     val touchSlopPx = with(density) { 6.dp.toPx() }
+    val selectionStroke = remember(density) { Stroke(width = with(density) { 2.dp.toPx() }) }
+    val rotateInnerStroke = remember(density) { Stroke(width = with(density) { 1.8.dp.toPx() }) }
 
     val selectedHandles = remember(selectedBox, viewport, rotateStemPx, safeInsetPx) {
         selectedBox?.let {
@@ -133,7 +196,9 @@ internal fun CanvasDirectManipulationOverlay(
     }
 
     val latestLoaded by rememberUpdatedState(loaded)
-    val latestHitBoxes by rememberUpdatedState(hitBoxes)
+    val latestLiveOverride by rememberUpdatedState(liveOverride)
+    val latestStageWidthPx by rememberUpdatedState(stageWidthPx)
+    val latestStageHeightPx by rememberUpdatedState(stageHeightPx)
     val latestSelectedBox by rememberUpdatedState(selectedBox)
     val latestSelectedHandles by rememberUpdatedState(selectedHandles)
     val latestViewport by rememberUpdatedState(viewport)
@@ -173,14 +238,22 @@ internal fun CanvasDirectManipulationOverlay(
                             CanvasHandleKind.NONE
                         }
 
-                        // 2. Otherwise hit-test visible objects topmost-first
+                        // 2. Otherwise hit-test visible objects topmost-first (computed lazily on touch-down)
                         val hitBox = if (hitHandle != CanvasHandleKind.NONE) {
                             curSelBox
                         } else {
+                            val currentBoxes = buildVisibleHitBoxes(
+                                loaded = latestLoaded,
+                                engine = engine,
+                                playheadMs = playheadFlow.value,
+                                stageWidthPx = latestStageWidthPx,
+                                stageHeightPx = latestStageHeightPx,
+                                liveOverride = latestLiveOverride,
+                            )
                             CanvasDirectManipulation.hitTestTopmost(
                                 screenX = downPos.x,
                                 screenY = downPos.y,
-                                boxesBottomToTop = latestHitBoxes,
+                                boxesBottomToTop = currentBoxes,
                                 viewport = curViewport,
                                 minTouchSlopPx = with(density) { 12.dp.toPx() },
                             )
@@ -432,7 +505,7 @@ internal fun CanvasDirectManipulationOverlay(
                     color = primaryColor,
                     topLeft = Offset(center.x - halfW, center.y - halfH),
                     size = Size(halfW * 2f, halfH * 2f),
-                    style = Stroke(width = 2.dp.toPx()),
+                    style = selectionStroke,
                 )
             }
 
@@ -457,17 +530,20 @@ internal fun CanvasDirectManipulationOverlay(
 
             // 4 corner resize handles (hidden for rotate-only templates like CALLOUT_ANNOTATOR)
             if (selBox.allowMoveAndScale) {
-                val corners = listOf(handles.topLeft, handles.topRight, handles.bottomLeft, handles.bottomRight)
-                for (pt in corners) {
-                    val c = Offset(pt.x, pt.y)
+                fun drawCorner(x: Float, y: Float) {
+                    val c = Offset(x, y)
                     drawCircle(color = Color.White, radius = handleVisualRadiusPx, center = c)
                     drawCircle(
                         color = primaryColor,
                         radius = handleVisualRadiusPx,
                         center = c,
-                        style = Stroke(width = 2.dp.toPx()),
+                        style = selectionStroke,
                     )
                 }
+                drawCorner(handles.topLeft.x, handles.topLeft.y)
+                drawCorner(handles.topRight.x, handles.topRight.y)
+                drawCorner(handles.bottomLeft.x, handles.bottomLeft.y)
+                drawCorner(handles.bottomRight.x, handles.bottomRight.y)
             }
 
             // Rotation handle
@@ -477,7 +553,7 @@ internal fun CanvasDirectManipulationOverlay(
                 color = Color.White,
                 radius = handleVisualRadiusPx * 0.55f,
                 center = rotCenter,
-                style = Stroke(width = 1.8.dp.toPx()),
+                style = rotateInnerStroke,
             )
 
             // Delete (×) badge

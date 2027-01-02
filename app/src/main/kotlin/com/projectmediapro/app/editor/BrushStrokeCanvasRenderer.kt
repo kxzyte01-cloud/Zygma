@@ -48,6 +48,18 @@ class BrushStrokeCanvasRenderer {
     private var cachedPointCount: Int = 0
     private val modeledCache = LinkedHashMap<BrushStrokePath, List<ModeledInkPoint>>(32, 0.75f, true)
 
+    // Reusable per-instance scratch buffers grown on demand to eliminate per-frame array churn.
+    private val scratchModeled = ArrayList<List<ModeledInkPoint>>(8)
+    private var scratchLengths = FloatArray(0)
+    private var scratchPx = FloatArray(0)
+    private var scratchPy = FloatArray(0)
+    private var scratchArc = FloatArray(0)
+    private var scratchRx = FloatArray(0)
+    private var scratchRy = FloatArray(0)
+    private var scratchRw = FloatArray(0)
+    private var scratchNx = FloatArray(0)
+    private var scratchNy = FloatArray(0)
+
     private fun getOrModelCached(stroke: BrushStrokePath): List<ModeledInkPoint> {
         modeledCache[stroke]?.let { return it }
         val modeled = NativeInkStrokeModeler.modelStroke(stroke.points, stroke.smoothing)
@@ -108,43 +120,51 @@ class BrushStrokeCanvasRenderer {
         if (globalProgress <= 0.001f) return
 
         val strokeList = clean.strokes
-        val modeledList = ArrayList<List<ModeledInkPoint>>(strokeList.size)
-        val lengths = FloatArray(strokeList.size)
-        var totalArcLen = 0f
-        for (i in strokeList.indices) {
-            val st = strokeList[i]
-            val pts = getOrModelCached(st)
-            modeledList.add(pts)
-            val len = polylineLengthPx(pts, widthPx, heightPx)
-            lengths[i] = max(len, 1f)
-            totalArcLen += lengths[i]
-        }
-
-        val targetLen = globalProgress * totalArcLen
-        var consumed = 0f
-        val minDim = min(widthPx, heightPx)
-
-        for (i in strokeList.indices) {
-            if (consumed >= targetLen && globalProgress < 0.999f) break
-            val strokeLen = lengths[i]
-            val strokeProgress = if (globalProgress >= 0.999f) {
-                1f
-            } else {
-                ((targetLen - consumed) / strokeLen).coerceIn(0f, 1f)
+        val strokeCount = strokeList.size
+        val modeledList = scratchModeled
+        modeledList.clear()
+        modeledList.ensureCapacity(strokeCount)
+        if (scratchLengths.size < strokeCount) scratchLengths = FloatArray(strokeCount)
+        val lengths = scratchLengths
+        try {
+            var totalArcLen = 0f
+            for (i in 0 until strokeCount) {
+                val st = strokeList[i]
+                val pts = getOrModelCached(st)
+                modeledList.add(pts)
+                val len = polylineLengthPx(pts, widthPx, heightPx)
+                lengths[i] = max(len, 1f)
+                totalArcLen += lengths[i]
             }
-            consumed += strokeLen
-            if (strokeProgress <= 0.001f) continue
 
-            drawSingleStroke(
-                canvas = canvas,
-                stroke = strokeList[i],
-                modeled = modeledList[i],
-                widthPx = widthPx,
-                heightPx = heightPx,
-                minDim = minDim,
-                progress = strokeProgress,
-                layerOpacity = opacity,
-            )
+            val targetLen = globalProgress * totalArcLen
+            var consumed = 0f
+            val minDim = min(widthPx, heightPx)
+
+            for (i in 0 until strokeCount) {
+                if (consumed >= targetLen && globalProgress < 0.999f) break
+                val strokeLen = lengths[i]
+                val strokeProgress = if (globalProgress >= 0.999f) {
+                    1f
+                } else {
+                    ((targetLen - consumed) / strokeLen).coerceIn(0f, 1f)
+                }
+                consumed += strokeLen
+                if (strokeProgress <= 0.001f) continue
+
+                drawSingleStroke(
+                    canvas = canvas,
+                    stroke = strokeList[i],
+                    modeled = modeledList[i],
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    minDim = minDim,
+                    progress = strokeProgress,
+                    layerOpacity = opacity,
+                )
+            }
+        } finally {
+            modeledList.clear()
         }
     }
 
@@ -175,9 +195,15 @@ class BrushStrokeCanvasRenderer {
 
         // Precompute screen positions & cumulative arc length
         val n = modeled.size
-        val px = FloatArray(n)
-        val py = FloatArray(n)
-        val arc = FloatArray(n)
+        if (scratchPx.size < n) {
+            scratchPx = FloatArray(n)
+            scratchPy = FloatArray(n)
+            scratchArc = FloatArray(n)
+        }
+        val px = scratchPx
+        val py = scratchPy
+        val arc = scratchArc
+        arc[0] = 0f
         for (i in 0 until n) {
             px[i] = modeled[i].x * widthPx
             py[i] = modeled[i].y * heightPx
@@ -209,11 +235,18 @@ class BrushStrokeCanvasRenderer {
             0f
         }
 
-        val rx = FloatArray(count)
-        val ry = FloatArray(count)
-        val rw = FloatArray(count)
-        val nx = FloatArray(count)
-        val ny = FloatArray(count)
+        if (scratchRx.size < count) {
+            scratchRx = FloatArray(count)
+            scratchRy = FloatArray(count)
+            scratchRw = FloatArray(count)
+            scratchNx = FloatArray(count)
+            scratchNy = FloatArray(count)
+        }
+        val rx = scratchRx
+        val ry = scratchRy
+        val rw = scratchRw
+        val nx = scratchNx
+        val ny = scratchNy
 
         val chiselAngle = (38.0 * PI / 180.0).toFloat()
         val nibUx = cos(chiselAngle)

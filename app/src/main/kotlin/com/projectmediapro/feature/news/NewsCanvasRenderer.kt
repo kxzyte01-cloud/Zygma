@@ -37,7 +37,64 @@ class NewsCanvasRenderer {
 
     private companion object {
         val WHITESPACE_REGEX = Regex("\\s+")
+        const val MAX_WRAP_CACHE_ENTRIES = 64
+        const val MAX_TICKER_CACHE_ENTRIES = 16
+
+        val PALETTE_BROADCAST_RED = Palette(
+            primary = 0xFFD91E2A.toInt(),
+            secondary = 0xFF0C1018.toInt(),
+            text = 0xFFF8FAFC.toInt(),
+            accent = 0xFFFACC15.toInt(),
+            accentInk = 0xFFFACC15.toInt(),
+            mutedText = 0xFFCBD5E1.toInt(),
+            isLightSurface = false,
+        )
+        val PALETTE_CREAM_PAPER = Palette(
+            primary = 0xFFB91C1C.toInt(),
+            secondary = 0xFFF3ECDC.toInt(),
+            text = 0xFF14171F.toInt(),
+            accent = 0xFFFFDF38.toInt(),
+            accentInk = 0xFF991B1B.toInt(),
+            mutedText = 0xFF475569.toInt(),
+            isLightSurface = true,
+        )
+        val PALETTE_DARK_NOIR = Palette(
+            primary = 0xFFF59E0B.toInt(),
+            secondary = 0xFF0A0E14.toInt(),
+            text = 0xFFF8FAFC.toInt(),
+            accent = 0xFF22D3EE.toInt(),
+            accentInk = 0xFF22D3EE.toInt(),
+            mutedText = 0xFF94A3B8.toInt(),
+            isLightSurface = false,
+        )
+        val PALETTE_SLATE_BLUE = Palette(
+            primary = 0xFF2563EB.toInt(),
+            secondary = 0xFF0B1324.toInt(),
+            text = 0xFFF8FAFC.toInt(),
+            accent = 0xFF38BDF8.toInt(),
+            accentInk = 0xFF38BDF8.toInt(),
+            mutedText = 0xFFCBD5E1.toInt(),
+            isLightSurface = false,
+        )
     }
+
+    private data class WrapCacheKey(
+        val text: String,
+        val typeface: Typeface?,
+        val textSizeBits: Int,
+        val letterSpacingBits: Int,
+        val maxWidthInt: Int,
+        val maxLines: Int,
+    )
+
+    private data class TickerCacheKey(
+        val id: String,
+        val tickerText: String,
+        val headline: String,
+        val locationLabel: String,
+        val separator: String,
+        val items: List<com.projectmediapro.core.model.TickerItem>,
+    )
 
     internal data class Palette(
         val primary: Int,
@@ -80,6 +137,18 @@ class NewsCanvasRenderer {
     internal val pathScratch = Path()
     internal val pathScratch2 = Path()
     internal val pathMeasureScratch = PathMeasure()
+
+    // Per-instance bounded caches eliminate 60 Hz regex/String.format/Palette churn during playback.
+    private val wrapCache = LinkedHashMap<WrapCacheKey, List<String>>(32, 0.75f, true)
+    private val tickerCache = LinkedHashMap<TickerCacheKey, String>(16, 0.75f, true)
+    private var lastClockKey: Int = Int.MIN_VALUE
+    private var lastClockIncludeSec: Boolean = false
+    private var lastClockText: String = ""
+    private var lastCustomPalettePri: Int = 0
+    private var lastCustomPaletteSec: Int = 0
+    private var lastCustomPaletteTxt: Int = 0
+    private var lastCustomPaletteAcc: Int = 0
+    private var lastCustomPalette: Palette? = null
 
     /** Draws every visible news overlay at [positionMs]. Returns true if anything was drawn. */
     fun drawAll(
@@ -350,45 +419,73 @@ class NewsCanvasRenderer {
     ): List<String> {
         val cleaned = text.trim()
         if (cleaned.isEmpty() || maxWidth <= 0f || maxLines <= 0) return emptyList()
-        if (maxLines == 1 || paint.measureText(cleaned) <= maxWidth) {
-            return listOf(fitEllipsis(cleaned, paint, maxWidth))
-        }
-        val words = cleaned.split(WHITESPACE_REGEX)
-        val lines = ArrayList<String>(maxLines)
-        var current = ""
-        var index = 0
-        while (index < words.size) {
-            val word = words[index]
-            val candidate = if (current.isEmpty()) word else "$current $word"
-            if (paint.measureText(candidate) <= maxWidth) {
-                current = candidate
-                index++
-            } else if (current.isEmpty()) {
-                lines.add(fitEllipsis(word, paint, maxWidth))
-                index++
-                if (lines.size >= maxLines) break
-            } else {
-                if (lines.size == maxLines - 1) {
-                    val remaining = words.subList(index, words.size).joinToString(" ")
-                    lines.add(fitEllipsis("$current $remaining", paint, maxWidth))
-                    current = ""
-                    break
+        val key = WrapCacheKey(
+            text = cleaned,
+            typeface = paint.typeface,
+            textSizeBits = paint.textSize.toRawBits(),
+            letterSpacingBits = paint.letterSpacing.toRawBits(),
+            maxWidthInt = maxWidth.toInt(),
+            maxLines = maxLines,
+        )
+        wrapCache[key]?.let { return it }
+        val result = if (maxLines == 1 || paint.measureText(cleaned) <= maxWidth) {
+            listOf(fitEllipsis(cleaned, paint, maxWidth))
+        } else {
+            val words = cleaned.split(WHITESPACE_REGEX)
+            val lines = ArrayList<String>(maxLines)
+            var current = ""
+            var index = 0
+            while (index < words.size) {
+                val word = words[index]
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    current = candidate
+                    index++
+                } else if (current.isEmpty()) {
+                    lines.add(fitEllipsis(word, paint, maxWidth))
+                    index++
+                    if (lines.size >= maxLines) break
                 } else {
-                    lines.add(current)
-                    current = ""
+                    if (lines.size == maxLines - 1) {
+                        val remaining = words.subList(index, words.size).joinToString(" ")
+                        lines.add(fitEllipsis("$current $remaining", paint, maxWidth))
+                        current = ""
+                        break
+                    } else {
+                        lines.add(current)
+                        current = ""
+                    }
                 }
             }
+            if (current.isNotEmpty() && lines.size < maxLines) {
+                lines.add(fitEllipsis(current, paint, maxWidth))
+            }
+            lines
         }
-        if (current.isNotEmpty() && lines.size < maxLines) {
-            lines.add(fitEllipsis(current, paint, maxWidth))
+        wrapCache[key] = result
+        if (wrapCache.size > MAX_WRAP_CACHE_ENTRIES) {
+            val iter = wrapCache.entries.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
         }
-        return lines
+        return result
     }
 
     internal fun buildTickerString(item: NewsOverlayItem): String {
-        if (item.content.tickerItems.isNotEmpty()) {
+        val key = TickerCacheKey(
+            id = item.id,
+            tickerText = item.tickerText,
+            headline = item.headline,
+            locationLabel = item.content.locationLabel,
+            separator = item.content.tickerSeparator,
+            items = item.content.tickerItems,
+        )
+        tickerCache[key]?.let { return it }
+        val built = if (item.content.tickerItems.isNotEmpty()) {
             val sep = "  ${item.content.tickerSeparator.ifBlank { "//" }}  "
-            return item.content.tickerItems.joinToString(sep) { ti ->
+            item.content.tickerItems.joinToString(sep) { ti ->
                 val arrow = when (ti.trend) {
                     TrendDirection.UP -> "▲ "
                     TrendDirection.DOWN -> "▼ "
@@ -396,10 +493,20 @@ class NewsCanvasRenderer {
                 }
                 if (ti.delta.isNotBlank()) "${ti.text} $arrow${ti.delta}" else ti.text
             }
+        } else {
+            item.tickerText.ifBlank {
+                "${item.headline.ifBlank { "WIRE SERVICE DISPATCH" }}  ///  ${item.content.locationLabel}"
+            }
         }
-        return item.tickerText.ifBlank {
-            "${item.headline.ifBlank { "WIRE SERVICE DISPATCH" }}  ///  ${item.content.locationLabel}"
+        tickerCache[key] = built
+        if (tickerCache.size > MAX_TICKER_CACHE_ENTRIES) {
+            val iter = tickerCache.entries.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
         }
+        return built
     }
 
     @Volatile
@@ -437,14 +544,22 @@ class NewsCanvasRenderer {
     private fun formatSecondsClock(rawSeconds: Int, includeSeconds: Boolean): String {
         val daySec = 24 * 3600
         val wrapped = ((rawSeconds % daySec) + daySec) % daySec
+        val key = if (includeSeconds) wrapped else wrapped / 60
+        if (key == lastClockKey && includeSeconds == lastClockIncludeSec) {
+            return lastClockText
+        }
         val hh = wrapped / 3600
         val mm = (wrapped % 3600) / 60
         val ss = wrapped % 60
-        return if (includeSeconds) {
+        val formatted = if (includeSeconds) {
             String.format(Locale.US, "%02d:%02d:%02d", hh, mm, ss)
         } else {
             String.format(Locale.US, "%02d:%02d", hh, mm)
         }
+        lastClockKey = key
+        lastClockIncludeSec = includeSeconds
+        lastClockText = formatted
+        return formatted
     }
 
     internal fun resolvePalette(item: NewsOverlayItem): Palette {
@@ -453,9 +568,18 @@ class NewsCanvasRenderer {
             val sec = item.style.secondaryColorArgb.toInt()
             val pri = item.style.primaryColorArgb.toInt()
             val acc = item.style.highlightColorArgb.toInt()
+            val cached = lastCustomPalette
+            if (cached != null &&
+                pri == lastCustomPalettePri &&
+                sec == lastCustomPaletteSec &&
+                txt == lastCustomPaletteTxt &&
+                acc == lastCustomPaletteAcc
+            ) {
+                return cached
+            }
             val isLight = relativeLuminance(sec) > 0.45f
             val ink = if (isLight && relativeLuminance(acc) > 0.55f) darken(pri, 0.85f) else acc
-            return Palette(
+            val built = Palette(
                 primary = pri,
                 secondary = sec,
                 text = txt,
@@ -464,44 +588,18 @@ class NewsCanvasRenderer {
                 mutedText = withAlpha(txt, 0.72f),
                 isLightSurface = isLight,
             )
+            lastCustomPalettePri = pri
+            lastCustomPaletteSec = sec
+            lastCustomPaletteTxt = txt
+            lastCustomPaletteAcc = acc
+            lastCustomPalette = built
+            return built
         }
         return when (item.theme) {
-            NewsThemeVariant.BROADCAST_RED -> Palette(
-                primary = 0xFFD91E2A.toInt(),
-                secondary = 0xFF0C1018.toInt(),
-                text = 0xFFF8FAFC.toInt(),
-                accent = 0xFFFACC15.toInt(),
-                accentInk = 0xFFFACC15.toInt(),
-                mutedText = 0xFFCBD5E1.toInt(),
-                isLightSurface = false,
-            )
-            NewsThemeVariant.CREAM_PAPER -> Palette(
-                primary = 0xFFB91C1C.toInt(),
-                secondary = 0xFFF3ECDC.toInt(),
-                text = 0xFF14171F.toInt(),
-                accent = 0xFFFFDF38.toInt(),
-                accentInk = 0xFF991B1B.toInt(),
-                mutedText = 0xFF475569.toInt(),
-                isLightSurface = true,
-            )
-            NewsThemeVariant.DARK_NOIR -> Palette(
-                primary = 0xFFF59E0B.toInt(),
-                secondary = 0xFF0A0E14.toInt(),
-                text = 0xFFF8FAFC.toInt(),
-                accent = 0xFF22D3EE.toInt(),
-                accentInk = 0xFF22D3EE.toInt(),
-                mutedText = 0xFF94A3B8.toInt(),
-                isLightSurface = false,
-            )
-            NewsThemeVariant.SLATE_BLUE -> Palette(
-                primary = 0xFF2563EB.toInt(),
-                secondary = 0xFF0B1324.toInt(),
-                text = 0xFFF8FAFC.toInt(),
-                accent = 0xFF38BDF8.toInt(),
-                accentInk = 0xFF38BDF8.toInt(),
-                mutedText = 0xFFCBD5E1.toInt(),
-                isLightSurface = false,
-            )
+            NewsThemeVariant.BROADCAST_RED -> PALETTE_BROADCAST_RED
+            NewsThemeVariant.CREAM_PAPER -> PALETTE_CREAM_PAPER
+            NewsThemeVariant.DARK_NOIR -> PALETTE_DARK_NOIR
+            NewsThemeVariant.SLATE_BLUE -> PALETTE_SLATE_BLUE
         }
     }
 

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.graphics.Typeface
 import android.media.ExifInterface
+import android.util.LruCache
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.AnimatedContent
@@ -119,6 +120,8 @@ import com.projectmediapro.feature.captions.LiveCaptionPreviewOverlay
 import com.projectmediapro.feature.news.LiveNewsPreviewOverlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -144,6 +147,7 @@ fun EditorPreviewStage(
     DisposableEffect(captionRenderer) {
         onDispose {
             captionRenderer.release()
+            previewBitmapCache.evictAll()
         }
     }
     LaunchedEffect(loaded.captionDocument, project, project.lyricDanceSettings, project.beatMarkers) {
@@ -229,28 +233,39 @@ fun EditorPreviewStage(
                     )
                 }
 
-                // 1b. Main-Track Still Photo Layer (renders active JPG/PNG/WebP clip above TextureView)
-                MainStillImageLayer(
-                    project = project,
-                    clipFilePaths = loaded.clipFilePaths,
-                    engine = engine,
-                    playheadFlow = playheadFlow,
-                    canvasColor = canvasColor,
-                    stageWidthPx = stageWidthPx,
-                    stageHeightPx = stageHeightPx,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                // 1b. Main-Track Still Photo Layer (only mounted when project actually contains still photos)
+                val hasStillImages = remember(project) { project.videoClips().any { it.isStillImage } }
+                if (hasStillImages) {
+                    MainStillImageLayer(
+                        project = project,
+                        clipFilePaths = loaded.clipFilePaths,
+                        engine = engine,
+                        playheadFlow = playheadFlow,
+                        canvasColor = canvasColor,
+                        stageWidthPx = stageWidthPx,
+                        stageHeightPx = stageHeightPx,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
-                // 2. Leaf-isolated Overlays, Text & Beat Flash (collects playheadFlow in leaf scope only)
-                PreviewDynamicLayers(
-                    loaded = loaded,
-                    engine = engine,
-                    playheadFlow = playheadFlow,
-                    stageMaxWidth = maxWidth,
-                    stageWidthPx = stageWidthPx,
-                    stageHeightPx = stageHeightPx,
-                    liveOverride = liveOverride,
-                )
+                // 2. Leaf-isolated Overlays, Text & Beat Flash (only mounted when overlays/text/beats exist)
+                val hasDynamicPreviewLayers = remember(project) {
+                    project.overlayClips().isNotEmpty() ||
+                        project.textClips().isNotEmpty() ||
+                        project.soundReactiveEnabled ||
+                        project.beatMarkers.isNotEmpty()
+                }
+                if (hasDynamicPreviewLayers) {
+                    PreviewDynamicLayers(
+                        loaded = loaded,
+                        engine = engine,
+                        playheadFlow = playheadFlow,
+                        stageMaxWidth = maxWidth,
+                        stageWidthPx = stageWidthPx,
+                        stageHeightPx = stageHeightPx,
+                        liveOverride = liveOverride,
+                    )
+                }
 
                 // 2b. Live Broadcast News Overlays (draw-only leaf composable; 1:1 with export)
                 if (project.newsOverlays.isNotEmpty()) {
@@ -440,7 +455,91 @@ private fun PreviewDynamicLayers(
     liveOverride: CanvasLiveOverride? = null,
 ) {
     val project = loaded.project
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+    val overlayWindows = remember(project) {
+        project.overlayClips().mapNotNull { clip ->
+            val start = clip.startTimeMs.coerceAtLeast(0L)
+            val dur = TimelineSanitizer.effectiveDurationMs(clip)
+            val end = start + dur
+            if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
+        }
+    }
+    val textWindows = remember(project) {
+        project.textClips().mapNotNull { clip ->
+            val start = clip.startTimeMs.coerceAtLeast(0L)
+            val dur = TimelineSanitizer.effectiveDurationMs(clip)
+            val end = start + dur
+            if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
+        }
+    }
+    val hasTimeVaryingOverlaysOrText = remember(project, overlayWindows, textWindows) {
+        project.soundReactiveEnabled ||
+            project.beatMarkers.isNotEmpty() ||
+            overlayWindows.any { w ->
+                val c = w.clip
+                c.isVideo ||
+                    c.morphShape != null ||
+                    c.brushStroke != null ||
+                    c.keyframes.isNotEmpty() ||
+                    c.animation?.isIdentity == false ||
+                    c.hasActiveParentLink
+            } ||
+            textWindows.any { w ->
+                val c = w.clip
+                c.keyframes.isNotEmpty() ||
+                    c.animation?.isIdentity == false ||
+                    c.hasActiveParentLink ||
+                    c.textStyle?.sanitized()?.rangeAnimator?.isActive == true
+            }
+    }
+    // When all overlays/text are static (no keyframes, animations, video PiP, morph/brush, or beats),
+    // only recompose when an item enters or exits its time window (0 Hz intra-window).
+    val playheadMs: Long = if (hasTimeVaryingOverlaysOrText) {
+        val liveMs by playheadFlow.collectAsStateWithLifecycle()
+        liveMs
+    } else {
+        val boundaryMsFlow = remember(playheadFlow, overlayWindows, textWindows) {
+            val totalCount = overlayWindows.size + textWindows.size
+            if (totalCount <= 63) {
+                playheadFlow
+                    .map { ms ->
+                        var mask = 0L
+                        var bit = 1L
+                        for (i in overlayWindows.indices) {
+                            val w = overlayWindows[i]
+                            if (ms >= w.startMs && ms < w.endMs) mask = mask or bit
+                            bit = bit shl 1
+                        }
+                        for (i in textWindows.indices) {
+                            val w = textWindows[i]
+                            if (ms >= w.startMs && ms < w.endMs) mask = mask or bit
+                            bit = bit shl 1
+                        }
+                        mask to ms
+                    }
+                    .distinctUntilChanged { old, new -> old.first == new.first }
+                    .map { it.second }
+            } else {
+                playheadFlow
+                    .map { ms ->
+                        val sig = buildString(32) {
+                            for (i in overlayWindows.indices) {
+                                val w = overlayWindows[i]
+                                if (ms >= w.startMs && ms < w.endMs) append('O').append(i).append(',')
+                            }
+                            for (i in textWindows.indices) {
+                                val w = textWindows[i]
+                                if (ms >= w.startMs && ms < w.endMs) append('T').append(i).append(',')
+                            }
+                        }
+                        sig to ms
+                    }
+                    .distinctUntilChanged { old, new -> old.first == new.first }
+                    .map { it.second }
+            }
+        }
+        val boundaryMs by boundaryMsFlow.collectAsStateWithLifecycle(initialValue = playheadFlow.value)
+        boundaryMs
+    }
     val pipPoolVersion by engine.pipPoolVersion.collectAsStateWithLifecycle()
     val morphShapeRenderer = remember { MorphShapeCanvasRenderer() }
     val brushStrokeRenderer = remember { BrushStrokeCanvasRenderer() }
@@ -457,14 +556,6 @@ private fun PreviewDynamicLayers(
                 scaleY = beatScale
             },
     ) {
-        val overlayWindows = remember(project) {
-            project.overlayClips().mapNotNull { clip ->
-                val start = clip.startTimeMs.coerceAtLeast(0L)
-                val dur = TimelineSanitizer.effectiveDurationMs(clip)
-                val end = start + dur
-                if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
-            }
-        }
         for (window in overlayWindows) {
             if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
             val overlay = window.clip
@@ -506,7 +597,7 @@ private fun PreviewDynamicLayers(
                     val offsetYPx = ((effCenterY - 0.5f) * stageHeightPx).roundToInt()
                     val isSelected = overlay.id == loaded.selectedClipId
                     val cornerPercent = ((style?.cornerRadiusFraction ?: 0f) * 50f).roundToInt().coerceIn(0, 50)
-                    val overlayShape = RoundedCornerShape(percent = cornerPercent)
+                    val overlayShape = remember(cornerPercent) { RoundedCornerShape(percent = cornerPercent) }
                     val borderFrac = style?.borderWidthFraction ?: 0f
                     val borderColor = if (style != null) Color(style.borderColorArgb.toInt()) else Color.White
 
@@ -681,14 +772,6 @@ private fun PreviewDynamicLayers(
             }
         }
 
-        val textWindows = remember(project) {
-            project.textClips().mapNotNull { clip ->
-                val start = clip.startTimeMs.coerceAtLeast(0L)
-                val dur = TimelineSanitizer.effectiveDurationMs(clip)
-                val end = start + dur
-                if (end > start) PreviewClipWindow(clip, start, end, dur.coerceAtLeast(1L)) else null
-            }
-        }
         for (window in textWindows) {
             if (playheadMs < window.startMs || playheadMs >= window.endMs) continue
             val textClip = window.clip
@@ -783,11 +866,13 @@ private fun PreviewDynamicLayers(
                         TextAlignment.CENTER -> TextAlign.Center
                         TextAlignment.RIGHT -> TextAlign.End
                     }
-                    val shadow = if (style?.hasShadow != false) {
-                        val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
-                        Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(shadowOff, shadowOff), blurRadius = 2f)
-                    } else {
-                        null
+                    val shadow = remember(style?.hasShadow, scaleFactor) {
+                        if (style?.hasShadow != false) {
+                            val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
+                            Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(shadowOff, shadowOff), blurRadius = 2f)
+                        } else {
+                            null
+                        }
                     }
                     val strokePx = (style?.strokeWidthFraction ?: 0f) * textSizePx
                     Box(
@@ -860,7 +945,15 @@ private fun PreviewDynamicLayers(
                                 }
                             }
                         } else {
-                            if (strokePx > 0.5f && style != null) {
+                            val strokeTextStyle = remember(strokePx) {
+                                if (strokePx > 0.5f) {
+                                    TextStyle(drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round))
+                                } else {
+                                    null
+                                }
+                            }
+                            val fillTextStyle = remember(shadow) { TextStyle(shadow = shadow) }
+                            if (strokeTextStyle != null && style != null) {
                                 Text(
                                     text = textClip.textContent.orEmpty(),
                                     color = Color(style.strokeColorArgb.toInt()),
@@ -870,9 +963,7 @@ private fun PreviewDynamicLayers(
                                     fontFamily = fontFamily,
                                     textAlign = textAlign,
                                     letterSpacing = (style.letterSpacingEm).em,
-                                    style = TextStyle(
-                                        drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round),
-                                    ),
+                                    style = strokeTextStyle,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
@@ -885,7 +976,7 @@ private fun PreviewDynamicLayers(
                                 fontFamily = fontFamily,
                                 textAlign = textAlign,
                                 letterSpacing = (style?.letterSpacingEm ?: 0f).em,
-                                style = TextStyle(shadow = shadow),
+                                style = fillTextStyle,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -912,22 +1003,51 @@ private fun MainVideoTransformLayer(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val playheadMs by playheadFlow.collectAsStateWithLifecycle()
     val videoWindows = remember(project) { MainTrackTimeline.windows(project.videoClips()) }
-    val activeWindow = remember(videoWindows, playheadMs) {
-        MainTrackTimeline.activeAt(videoWindows, playheadMs)
+    val hasDynamicVideoMotion = remember(videoWindows) {
+        videoWindows.any { w ->
+            val c = w.clip
+            !c.isStillImage && (c.visualEffects?.hasGradeTransitions == true || c.animation?.isIdentity == false)
+        }
+    }
+    val activeWindow: com.projectmediapro.core.model.MainTrackWindow?
+    val stageTrans: SafeStageTransition
+    if (hasDynamicVideoMotion) {
+        val playheadMs by playheadFlow.collectAsStateWithLifecycle()
+        activeWindow = remember(videoWindows, playheadMs) {
+            MainTrackTimeline.activeAt(videoWindows, playheadMs)
+        }
+        val activeClip = activeWindow?.clip
+        // Transitions and clip animations preview in Compose using the same ClipTransitionTransform /
+        // ClipAnimationEvaluator math as export, avoiding a GL effect mount or ExoPlayer rebuild for
+        // every transition edit. Still clips are rendered above by MainStillImageLayer.
+        stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
+            val durMs = activeWindow.durationMs.coerceAtLeast(1L)
+            val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
+            evaluateSafeStageTransition(activeClip, posInClipMs, durMs)
+        } else {
+            SafeStageTransition.IDENTITY
+        }
+    } else if (videoWindows.size <= 1) {
+        activeWindow = videoWindows.firstOrNull()
+        stageTrans = SafeStageTransition.IDENTITY
+    } else {
+        // Multi-clip project without transitions/animations: only recompose on clip boundary changes (0 Hz intra-clip).
+        val activeClipIdFlow = remember(playheadFlow, videoWindows) {
+            playheadFlow
+                .map { ms -> MainTrackTimeline.activeAt(videoWindows, ms)?.clip?.id }
+                .distinctUntilChanged()
+        }
+        val initialClipId = remember(videoWindows) {
+            MainTrackTimeline.activeAt(videoWindows, playheadFlow.value)?.clip?.id
+        }
+        val activeClipId by activeClipIdFlow.collectAsStateWithLifecycle(initialValue = initialClipId)
+        activeWindow = remember(videoWindows, activeClipId) {
+            activeClipId?.let { id -> videoWindows.firstOrNull { it.clip.id == id } }
+        }
+        stageTrans = SafeStageTransition.IDENTITY
     }
     val activeClip = activeWindow?.clip
-    // Transitions and clip animations preview in Compose using the same ClipTransitionTransform /
-    // ClipAnimationEvaluator math as export, avoiding a GL effect mount or ExoPlayer rebuild for
-    // every transition edit. Still clips are rendered above by MainStillImageLayer.
-    val stageTrans = if (activeWindow != null && activeClip?.isStillImage != true) {
-        val durMs = activeWindow.durationMs.coerceAtLeast(1L)
-        val posInClipMs = (playheadMs - activeWindow.startMs).coerceIn(0L, durMs)
-        evaluateSafeStageTransition(activeClip, posInClipMs, durMs)
-    } else {
-        SafeStageTransition.IDENTITY
-    }
 
     val geometryClip = activeClip
     val safeCrop = geometryClip?.crop?.sanitized()?.takeUnless { it.isIdentity }
@@ -1389,12 +1509,34 @@ private fun StaticOverlayImage(
     }
 }
 
+private const val PREVIEW_BITMAP_CACHE_MAX_BYTES = 24 * 1024 * 1024
+
+private val previewBitmapCache = object : LruCache<String, ImageBitmap>(PREVIEW_BITMAP_CACHE_MAX_BYTES) {
+    override fun sizeOf(key: String, value: ImageBitmap): Int =
+        (value.width.toLong() * value.height.toLong() * 4L)
+            .coerceIn(1L, Int.MAX_VALUE.toLong())
+            .toInt()
+}
+
 private fun decodeSampledBitmap(
     path: String,
     maxDimPx: Int,
     crop: ClipCrop? = null,
     blendMode: OverlayBlendMode = OverlayBlendMode.NORMAL,
 ): ImageBitmap? {
+    val file = java.io.File(path)
+    val fileModMs = runCatching { file.lastModified() }.getOrDefault(0L)
+    val fileLen = runCatching { file.length() }.getOrDefault(0L)
+    val cacheKey = buildString(112) {
+        append(path).append('|').append(maxDimPx).append('|').append(fileModMs).append('|').append(fileLen).append('|')
+        if (crop != null) {
+            append(crop.left).append(',').append(crop.top).append(',').append(crop.right).append(',').append(crop.bottom)
+        }
+        append('|').append(blendMode.name)
+    }
+    val cached = previewBitmapCache.get(cacheKey)
+    if (cached != null) return cached
+
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -1413,7 +1555,7 @@ private fun decodeSampledBitmap(
     } else {
         cropped
     }
-    return finalBitmap.asImageBitmap()
+    return finalBitmap.asImageBitmap().also { previewBitmapCache.put(cacheKey, it) }
 }
 
 private fun applyOverlayBlendMode(src: Bitmap, mode: OverlayBlendMode): Bitmap {

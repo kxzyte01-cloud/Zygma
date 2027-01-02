@@ -1,7 +1,9 @@
 package com.projectmediapro.app.editor
 
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -57,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -169,6 +172,10 @@ fun EditorMultiTrackTimeline(
 
     // 1. User horizontal drag/fling -> continuously scrubs playhead & video (never fires on programmatic glides)
     LaunchedEffect(horizontalScroll, pxPerMs, totalDurationMs) {
+        var lastEmittedScrubMs = -1L
+        var lastScrubDispatchWallMs = 0L
+        var pendingTrailingMs = -1L
+        var pendingTrailingJob: Job? = null
         snapshotFlow { Triple(horizontalScroll.value, horizontalScroll.isScrollInProgress, latestIsDragged) }
             .collect { (scrollPx, isScrolling, isDragged) ->
                 if (isProgrammaticScroll[0]) return@collect
@@ -179,11 +186,46 @@ fun EditorMultiTrackTimeline(
                 if (isDragged || (userScrollingState[0] && isScrolling)) {
                     userScrollingState[0] = true
                     lastProgrammaticPx[0] = -1
-                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
-                    latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+                    val nowWallMs = SystemClock.elapsedRealtime()
+                    lastUserSeekWallMs[0] = nowWallMs
+                    if (targetMs != lastEmittedScrubMs) {
+                        val elapsedMs = nowWallMs - lastScrubDispatchWallMs
+                        if (lastEmittedScrubMs < 0L || elapsedMs >= 33L) {
+                            pendingTrailingJob?.cancel()
+                            pendingTrailingJob = null
+                            pendingTrailingMs = -1L
+                            lastEmittedScrubMs = targetMs
+                            lastScrubDispatchWallMs = nowWallMs
+                            latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = true))
+                        } else {
+                            // Trailing-edge coalesce so holding a finger still always renders the exact held frame.
+                            pendingTrailingMs = targetMs
+                            if (pendingTrailingJob == null || pendingTrailingJob?.isActive != true) {
+                                val waitMs = (33L - elapsedMs).coerceAtLeast(1L)
+                                pendingTrailingJob = launch {
+                                    delay(waitMs)
+                                    val flushMs = pendingTrailingMs
+                                    if (flushMs >= 0L && flushMs != lastEmittedScrubMs && userScrollingState[0]) {
+                                        lastEmittedScrubMs = flushMs
+                                        lastScrubDispatchWallMs = SystemClock.elapsedRealtime()
+                                        lastUserSeekWallMs[0] = lastScrubDispatchWallMs
+                                        latestOnEvent(EditorEvent.SeekTimeline(flushMs, isScrubbing = true))
+                                    }
+                                    pendingTrailingMs = -1L
+                                    pendingTrailingJob = null
+                                }
+                            }
+                        }
+                    }
                 } else if (userScrollingState[0]) {
+                    pendingTrailingJob?.cancel()
+                    pendingTrailingJob = null
+                    pendingTrailingMs = -1L
                     userScrollingState[0] = false
-                    lastUserSeekWallMs[0] = SystemClock.elapsedRealtime()
+                    val nowWallMs = SystemClock.elapsedRealtime()
+                    lastUserSeekWallMs[0] = nowWallMs
+                    lastEmittedScrubMs = targetMs
+                    lastScrubDispatchWallMs = nowWallMs
                     latestOnEvent(EditorEvent.SeekTimeline(targetMs, isScrubbing = false))
                 }
             }
@@ -329,6 +371,21 @@ fun EditorMultiTrackTimeline(
         ) {
             val viewportWidthDp = (maxWidth - headerWidth).coerceAtLeast(1.dp)
             val halfViewportDp = viewportWidthDp / 2f
+            val viewportWidthPx = with(density) { viewportWidthDp.toPx() }.coerceAtLeast(1f)
+            val visibleWindowMs by remember(horizontalScroll, pxPerMs, viewportWidthPx, totalDurationMs) {
+                derivedStateOf {
+                    val scrollBucketPx = (horizontalScroll.value / 120) * 120
+                    val halfVpPx = viewportWidthPx * 0.5f
+                    val overscanPx = viewportWidthPx * 1.5f
+                    val leftPx = (scrollBucketPx - halfVpPx - overscanPx).coerceAtLeast(0f)
+                    val rightPx = scrollBucketPx + 120f + halfVpPx + overscanPx
+                    val startMs = (leftPx / pxPerMs).toLong().coerceIn(0L, totalDurationMs)
+                    val endMs = (rightPx / pxPerMs).toLong().coerceIn(startMs, totalDurationMs)
+                    startMs to endMs
+                }
+            }
+            val visibleStartMs = visibleWindowMs.first
+            val visibleEndMs = visibleWindowMs.second
             val showVideoLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.VIDEO
             val showAudioLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.AUDIO
             val showOverlayLane = filter == TimelineTrackFilter.ALL || filter == TimelineTrackFilter.OVERLAY
@@ -465,6 +522,8 @@ fun EditorMultiTrackTimeline(
                                 dpPerSecond = effectiveDpPerSecond,
                                 widthDp = contentWidthDp,
                                 beatMarkers = project.beatMarkers,
+                                visibleStartMs = visibleStartMs,
+                                visibleEndMs = visibleEndMs,
                                 onBeatTap = { marker ->
                                     lastUserSeekWallMs[0] = -1_000L
                                     onEvent(EditorEvent.SeekTimeline(marker.timeMs, isScrubbing = false))
@@ -485,6 +544,8 @@ fun EditorMultiTrackTimeline(
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
+                            visibleStartMs = visibleStartMs,
+                            visibleEndMs = visibleEndMs,
                             isFreeTimedLane = false,
                             maxTimedEndMs = null,
                             emptyHint = "Tap + Media below",
@@ -516,6 +577,8 @@ fun EditorMultiTrackTimeline(
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
+                            visibleStartMs = visibleStartMs,
+                            visibleEndMs = visibleEndMs,
                             isFreeTimedLane = true,
                             maxTimedEndMs = null,
                             emptyHint = "Audio / Voiceover",
@@ -539,6 +602,8 @@ fun EditorMultiTrackTimeline(
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
+                            visibleStartMs = visibleStartMs,
+                            visibleEndMs = visibleEndMs,
                             isFreeTimedLane = true,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
                             emptyHint = "PiP / Overlays",
@@ -563,6 +628,8 @@ fun EditorMultiTrackTimeline(
                             selectedClipId = loaded.selectedClipId,
                             dpPerSecond = effectiveDpPerSecond,
                             pxPerMs = pxPerMs,
+                            visibleStartMs = visibleStartMs,
+                            visibleEndMs = visibleEndMs,
                             isFreeTimedLane = true,
                             maxTimedEndMs = videoDurationMs.takeIf { it > 0L },
                             emptyHint = "Text",
@@ -603,9 +670,12 @@ fun EditorMultiTrackTimeline(
                                     )
                                 } else {
                                     for (line in captionLines) {
+                                        val startUs = (line.startTimeUs + captionOffsetUs).coerceAtLeast(0L)
+                                        val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
+                                        val capStartMs = startUs / 1_000L
+                                        val capEndMs = (startUs + durUs) / 1_000L
+                                        if (capEndMs < visibleStartMs || capStartMs > visibleEndMs) continue
                                         key(line.startTimeUs, line.endTimeUs, line.text) {
-                                            val startUs = (line.startTimeUs + captionOffsetUs).coerceAtLeast(0L)
-                                            val durUs = (line.endTimeUs - line.startTimeUs).coerceAtLeast(250_000L)
                                             val startDp = ((startUs / 1_000_000f) * effectiveDpPerSecond).dp
                                             val durDp = ((durUs / 1_000_000f) * effectiveDpPerSecond).dp
                                             val isCapSelected = loaded.isCaptionsSelected
@@ -674,10 +744,13 @@ fun EditorMultiTrackTimeline(
                                     )
                                 } else {
                                     for (item in newsOverlays) {
+                                        val isNewsSelected = loaded.selectedNewsOverlayId == item.id
+                                        val newsStartMs = item.startTimeMs.coerceAtLeast(0L)
+                                        val newsEndMs = newsStartMs + item.durationMs.coerceAtLeast(600L)
+                                        if (!isNewsSelected && (newsEndMs < visibleStartMs || newsStartMs > visibleEndMs)) continue
                                         key(item.id) {
-                                            val startDp = ((item.startTimeMs.coerceAtLeast(0L) / 1_000f) * effectiveDpPerSecond).dp
+                                            val startDp = ((newsStartMs / 1_000f) * effectiveDpPerSecond).dp
                                             val durDp = ((item.durationMs.coerceAtLeast(600L) / 1_000f) * effectiveDpPerSecond).dp
-                                            val isNewsSelected = loaded.selectedNewsOverlayId == item.id
                                             Box(
                                                 modifier = Modifier
                                                     .offset(x = startDp)
@@ -769,6 +842,8 @@ private fun TimeRulerBar(
     dpPerSecond: Float,
     widthDp: Dp,
     beatMarkers: List<BeatMarker>,
+    visibleStartMs: Long = 0L,
+    visibleEndMs: Long = totalDurationMs,
     onBeatTap: (BeatMarker) -> Unit,
 ) {
     val totalSeconds = (totalDurationMs / 1_000L).coerceIn(5L, 86_400L).toInt()
@@ -784,6 +859,10 @@ private fun TimeRulerBar(
     val minStepForCap = maxOf(baseStepSec, minStepForLabelWidth, (totalSeconds / 120).coerceAtLeast(1))
     val cleanSteps = intArrayOf(1, 2, 5, 10, 15, 30, 60, 120, 300, 600)
     val tickStepSec = cleanSteps.firstOrNull { it >= minStepForCap } ?: 600
+    val visStartSec = (visibleStartMs / 1_000L).coerceIn(0L, totalSeconds.toLong()).toInt()
+    val visEndSec = ((visibleEndMs + 999L) / 1_000L).coerceIn(visStartSec.toLong(), totalSeconds.toLong()).toInt()
+    val firstMajorSec = (visStartSec / tickStepSec) * tickStepSec
+    val lastMajorSec = (visEndSec + tickStepSec).coerceAtMost(totalSeconds)
     Box(
         modifier = Modifier
             .width(widthDp)
@@ -793,7 +872,9 @@ private fun TimeRulerBar(
             val pxPerSec = dpPerSecond.dp.toPx()
             val tickColor = Color(0xFF475569)
             val minorStepSec = if (pxPerSec < 8f) tickStepSec else (tickStepSec / 5).coerceAtLeast(1)
-            for (sec in 0..totalSeconds step minorStepSec) {
+            val firstMinorSec = (visStartSec / minorStepSec) * minorStepSec
+            val lastMinorSec = (visEndSec + minorStepSec).coerceAtMost(totalSeconds)
+            for (sec in firstMinorSec..lastMinorSec step minorStepSec) {
                 val x = sec * pxPerSec
                 val major = sec % tickStepSec == 0
                 drawLine(
@@ -804,37 +885,42 @@ private fun TimeRulerBar(
                 )
             }
         }
-        for (sec in 0..totalSeconds step tickStepSec) {
-            Text(
-                text = TimeFormat.standard(sec * 1_000L),
-                style = MediaProTimecodeStyle,
-                color = Color(0xFF94A3B8),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 2.dp),
-            )
+        for (sec in firstMajorSec..lastMajorSec step tickStepSec) {
+            key(sec) {
+                Text(
+                    text = TimeFormat.standard(sec * 1_000L),
+                    style = MediaProTimecodeStyle,
+                    color = Color(0xFF94A3B8),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.offset(x = (sec * dpPerSecond + 3f).dp, y = 2.dp),
+                )
+            }
         }
         for (marker in beatMarkers) {
-            val pinColor = when (marker.effect) {
-                BeatEffectKind.FLASH -> Color(0xFFFACC15)
-                BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> Color(0xFF38BDF8)
-                BeatEffectKind.GLITCH -> Color(0xFFF472B6)
-                BeatEffectKind.SHAKE -> Color(0xFFFB923C)
-                BeatEffectKind.NONE -> Color(0xFF94A3B8)
-            }
-            Box(
-                modifier = Modifier
-                    .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 24.dp, y = 0.dp)
-                    .size(48.dp)
-                    .clickable { onBeatTap(marker) },
-                contentAlignment = Alignment.Center,
-            ) {
+            if (marker.timeMs < visibleStartMs || marker.timeMs > visibleEndMs) continue
+            key(marker.id) {
+                val pinColor = when (marker.effect) {
+                    BeatEffectKind.FLASH -> Color(0xFFFACC15)
+                    BeatEffectKind.ZOOM_PUNCH, BeatEffectKind.ZOOM_PULSE -> Color(0xFF38BDF8)
+                    BeatEffectKind.GLITCH -> Color(0xFFF472B6)
+                    BeatEffectKind.SHAKE -> Color(0xFFFB923C)
+                    BeatEffectKind.NONE -> Color(0xFF94A3B8)
+                }
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(pinColor),
-                )
+                        .offset(x = ((marker.timeMs / 1_000f) * dpPerSecond).dp - 24.dp, y = 0.dp)
+                        .size(48.dp)
+                        .clickable { onBeatTap(marker) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(pinColor),
+                    )
+                }
             }
         }
     }
@@ -953,6 +1039,8 @@ private fun TimelineTrackRow(
     selectedClipId: String?,
     dpPerSecond: Float,
     pxPerMs: Float,
+    visibleStartMs: Long = 0L,
+    visibleEndMs: Long = Long.MAX_VALUE,
     isFreeTimedLane: Boolean,
     maxTimedEndMs: Long?,
     emptyHint: String,
@@ -993,10 +1081,11 @@ private fun TimelineTrackRow(
                     )
                 } else {
                     for (clip in clips) {
-                        key(clip.id) {
                         val baseStartMs = clip.startTimeMs.coerceAtLeast(0L)
                         val durMs = TimelineSanitizer.effectiveDurationMs(clip)
                         val isSelected = clip.id == selectedClipId
+                        if (!isSelected && (baseStartMs + durMs < visibleStartMs || baseStartMs > visibleEndMs)) continue
+                        key(clip.id) {
                         val canTrimVideo = !clip.isStillImage && !isFreeTimedLane && onTrimVideoClip != null
                         val canTrimTimed = isFreeTimedLane && allowTimedTrim && onMoveTimedClip != null
                         val showLeftTrimHandle = isSelected && (canTrimVideo || canTrimTimed)

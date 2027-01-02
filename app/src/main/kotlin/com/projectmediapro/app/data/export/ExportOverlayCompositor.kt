@@ -107,8 +107,20 @@ class ExportOverlayCompositor(
     private var scratchPixels = IntArray(0)
     private var scratchDists = FloatArray(0)
     private var scratchBaseMasks = FloatArray(0)
+    private data class TextLayoutCacheKey(
+        val paintKind: Int,
+        val content: String,
+        val typefaceKey: String,
+        val textSizeBits: Int,
+        val letterSpacingBits: Int,
+        val maxLayoutW: Int,
+        val alignOrdinal: Int,
+        val strokePxBits: Int,
+    )
+
     private var hostReleased = false
     private var lastFrameWasBlank = false
+    private var lastStaticFrameSignature: String? = null
     private var lastRenderedPtsUs: Long = Long.MIN_VALUE
     private var lastRenderedBitmap: Bitmap? = null
     private val fallbackEmptyBitmap: Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
@@ -121,15 +133,32 @@ class ExportOverlayCompositor(
     private val failedStaticDecode = HashSet<String>()
     private var staticCacheBytes = 0L
     private val pipRetrievers = HashMap<String, MediaMetadataRetriever>()
+    private val pipDisplayDims = HashMap<String, Pair<Int, Int>>()
     private val pipLastBucket = HashMap<String, Long>()
     private val pipFrameCache = HashMap<String, Bitmap>()
     private val customFontCache = HashMap<String, Typeface>()
     private val failedCustomFontPaths = HashSet<String>()
+    private val resolvedTypefaceCache = HashMap<String, Typeface>()
+    private val textLayoutCache = LinkedHashMap<TextLayoutCacheKey, StaticLayout>(16, 0.75f, true)
+
+    // Precomputed merged caption intervals (with 1.5s margin) so silent gaps between lines skip clears & GL uploads.
+    private val captionMergedStartsUs: LongArray
+    private val captionMergedEndsUs: LongArray
+    private val activeOverlaysScratch = ArrayList<Clip>(8)
+    private val activeTextsScratch = ArrayList<Clip>(8)
 
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
+    private val overlayClipPath = Path()
+    private val overlayBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val overlayBorderRect = RectF()
+    private val textBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textBgRect = RectF()
+    private val captionBgRect = RectF()
     private val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.DEFAULT_BOLD
         color = Color.WHITE
@@ -141,11 +170,43 @@ class ExportOverlayCompositor(
         typeface = Typeface.DEFAULT_BOLD
         color = Color.argb(180, 0, 0, 0)
     }
+    private val clipStrokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
     private val captionBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(165, 5, 7, 11)
     }
 
     init {
+        val capLines = captionDocument?.lines
+        if (capLines.isNullOrEmpty()) {
+            if (!captionDocument?.rawWords.isNullOrEmpty()) {
+                captionMergedStartsUs = longArrayOf(0L)
+                captionMergedEndsUs = longArrayOf(Long.MAX_VALUE)
+            } else {
+                captionMergedStartsUs = LongArray(0)
+                captionMergedEndsUs = LongArray(0)
+            }
+        } else {
+            val sorted = capLines.sortedBy { it.startTimeUs }
+            val starts = ArrayList<Long>(sorted.size)
+            val ends = ArrayList<Long>(sorted.size)
+            for (l in sorted) {
+                val s = (l.startTimeUs - CAPTION_MARGIN_US).coerceAtLeast(0L)
+                val rawEnd = maxOf(l.endTimeUs, l.startTimeUs)
+                val e = if (rawEnd > Long.MAX_VALUE - CAPTION_MARGIN_US) Long.MAX_VALUE else rawEnd + CAPTION_MARGIN_US
+                if (starts.isNotEmpty() && s <= ends[ends.lastIndex]) {
+                    if (e > ends[ends.lastIndex]) ends[ends.lastIndex] = e
+                } else {
+                    starts.add(s)
+                    ends.add(e)
+                }
+            }
+            captionMergedStartsUs = LongArray(starts.size) { starts[it] }
+            captionMergedEndsUs = LongArray(ends.size) { ends[it] }
+        }
+
         for (clip in overlays) {
             if (clip.isMorphShape || clip.isBrushStroke) continue
             if (!clip.isVideo) continue
@@ -155,6 +216,17 @@ class ExportOverlayCompositor(
             val ok = runCatching { retriever.setDataSource(file.absolutePath) }.isSuccess
             if (ok) {
                 pipRetrievers[clip.id] = retriever
+                val metaW = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                }.getOrDefault(0)
+                val metaH = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                }.getOrDefault(0)
+                val metaRot = runCatching {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                }.getOrDefault(0)
+                val dims = if (metaRot == 90 || metaRot == 270) metaH to metaW else metaW to metaH
+                pipDisplayDims[clip.id] = dims
             } else {
                 runCatching { retriever.release() }
             }
@@ -229,15 +301,19 @@ class ExportOverlayCompositor(
         }
 
         val timeMs = (presentationTimeUs / 1_000L).coerceAtLeast(0L)
-        val activeOverlays = overlays.filter { clip ->
+        val activeOverlays = activeOverlaysScratch
+        activeOverlays.clear()
+        for (clip in overlays) {
             val start = clip.startTimeMs.coerceAtLeast(0L)
             val dur = TimelineSanitizer.effectiveDurationMs(clip)
-            timeMs >= start && timeMs < start + dur
+            if (timeMs >= start && timeMs < start + dur) activeOverlays.add(clip)
         }
-        val activeTexts = texts.filter { clip ->
+        val activeTexts = activeTextsScratch
+        activeTexts.clear()
+        for (clip in texts) {
             val start = clip.startTimeMs.coerceAtLeast(0L)
             val dur = TimelineSanitizer.effectiveDurationMs(clip)
-            timeMs >= start && timeMs < start + dur && !clip.textContent.isNullOrBlank()
+            if (timeMs >= start && timeMs < start + dur && !clip.textContent.isNullOrBlank()) activeTexts.add(clip)
         }
         val adjustedUs = presentationTimeUs - (captionDocument?.globalOffsetUs ?: 0L)
         // Only scan caption lines when the frame-source path is unavailable: when captionFrameSource
@@ -254,10 +330,12 @@ class ExportOverlayCompositor(
             val start = item.startTimeMs.coerceAtLeast(0L)
             timeMs in start..item.endTimeMs
         }
+        val hasActiveCaptionSource = captionFrameSource != null &&
+            hasCaptionWindowAt(adjustedUs)
         val anythingToDraw = activeOverlays.isNotEmpty() ||
             activeTexts.isNotEmpty() ||
             activeCaption != null ||
-            captionFrameSource != null ||
+            hasActiveCaptionSource ||
             hasActiveNews
 
         if (!anythingToDraw && lastFrameWasBlank) {
@@ -267,6 +345,22 @@ class ExportOverlayCompositor(
             lastRenderedPtsUs = presentationTimeUs
             lastRenderedBitmap = same
             return same
+        }
+
+        val staticSig = if (anythingToDraw) {
+            computeStaticFrameSignature(
+                activeOverlays = activeOverlays,
+                activeTexts = activeTexts,
+                activeCaptionText = activeCaption?.text,
+                hasActiveNews = hasActiveNews,
+                hasActiveCaptionSource = hasActiveCaptionSource,
+            )
+        } else {
+            null
+        }
+        if (staticSig != null && staticSig == lastStaticFrameSignature && cached != null && !cached.isRecycled) {
+            lastRenderedPtsUs = presentationTimeUs
+            return cached
         }
 
         val idx = nextBufferIdx
@@ -316,7 +410,7 @@ class ExportOverlayCompositor(
             }
         }
 
-        if (captionFrameSource != null) {
+        if (hasActiveCaptionSource && captionFrameSource != null) {
             if (captionFrameSource.drawFrame(canvas, safeW, safeH, timeMs)) {
                 drew = true
             }
@@ -328,11 +422,13 @@ class ExportOverlayCompositor(
         if (!drew && lastFrameWasBlank) {
             nextBufferIdx = idx
             val same = pingPong[1 - idx]
+            lastStaticFrameSignature = null
             lastRenderedPtsUs = presentationTimeUs
             lastRenderedBitmap = same
             return same
         }
         lastFrameWasBlank = !drew
+        lastStaticFrameSignature = if (drew) staticSig else null
         lastRenderedPtsUs = presentationTimeUs
         lastRenderedBitmap = bitmap
         return bitmap
@@ -364,9 +460,13 @@ class ExportOverlayCompositor(
                 runCatching { retriever.release() }
             }
             pipRetrievers.clear()
+            pipDisplayDims.clear()
             failedStaticDecode.clear()
             customFontCache.clear()
             failedCustomFontPaths.clear()
+            resolvedTypefaceCache.clear()
+            textLayoutCache.clear()
+            lastStaticFrameSignature = null
             for (bmp in pingPong) {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -385,8 +485,60 @@ class ExportOverlayCompositor(
         synchronized(lock) {
             lastRenderedPtsUs = Long.MIN_VALUE
             lastRenderedBitmap = null
+            lastStaticFrameSignature = null
         }
         super.release()
+    }
+
+    private fun hasCaptionWindowAt(adjustedUs: Long): Boolean {
+        val count = captionMergedStartsUs.size
+        if (count == 0) return false
+        var lo = 0
+        var hi = count - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val s = captionMergedStartsUs[mid]
+            if (adjustedUs < s) {
+                hi = mid - 1
+            } else if (adjustedUs > captionMergedEndsUs[mid]) {
+                lo = mid + 1
+            } else {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun computeStaticFrameSignature(
+        activeOverlays: List<Clip>,
+        activeTexts: List<Clip>,
+        activeCaptionText: String?,
+        hasActiveNews: Boolean,
+        hasActiveCaptionSource: Boolean,
+    ): String? {
+        if (hasActiveNews || hasActiveCaptionSource) return null
+        val sb = StringBuilder(64)
+        sb.append('O').append(activeOverlays.size).append(':')
+        for (c in activeOverlays) {
+            val hasAnim = c.animation?.let { it.hasIn || it.hasOut || it.hasLoop } == true
+            if (c.isVideo || c.isMorphShape || c.isBrushStroke || c.keyframes.isNotEmpty() || hasAnim || c.hasActiveParentLink) {
+                return null
+            }
+            sb.append(c.id.length).append(':').append(c.id).append(';')
+        }
+        sb.append('T').append(activeTexts.size).append(':')
+        for (c in activeTexts) {
+            val hasAnim = c.animation?.let { it.hasIn || it.hasOut || it.hasLoop } == true
+            val hasRangeAnim = c.textStyle?.sanitized()?.rangeAnimator?.isActive == true
+            if (c.keyframes.isNotEmpty() || hasAnim || c.hasActiveParentLink || hasRangeAnim) {
+                return null
+            }
+            sb.append(c.id.length).append(':').append(c.id).append(';')
+        }
+        if (activeCaptionText != null) {
+            sb.append('C').append(activeCaptionText.length).append(':').append(activeCaptionText)
+        }
+        return sb.toString()
     }
 
     private fun resolvePipFrame(clip: Clip, localTimelineMs: Long): Bitmap? {
@@ -417,10 +569,7 @@ class ExportOverlayCompositor(
             .coerceIn(64, 1080)
         val raw = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                val metaW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                val metaH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                val metaRot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                val (dispW, dispH) = if (metaRot == 90 || metaRot == 270) metaH to metaW else metaW to metaH
+                val (dispW, dispH) = pipDisplayDims[clip.id] ?: (0 to 0)
                 val targetH = if (dispW > 0 && dispH > 0) {
                     ((targetW.toFloat() * dispH.toFloat()) / dispW.toFloat()).roundToInt().coerceIn(64, 1920)
                 } else {
@@ -460,7 +609,7 @@ class ExportOverlayCompositor(
 
         val chroma = clip.chromaKey
         val keyed = if (chroma.enabled) {
-            applyCpuYCbCrChromaKey(sized, chroma).also {
+            applyCpuYCbCrChromaKey(sized, chroma, reuseTarget = pipFrameCache[clip.id]).also {
                 if (it !== sized && !sized.isRecycled) sized.recycle()
             }
         } else {
@@ -741,8 +890,9 @@ class ExportOverlayCompositor(
         }
         if (cornerPx > 0.5f) {
             canvas.save()
-            val clipPath = Path().apply { addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW) }
-            canvas.clipPath(clipPath)
+            overlayClipPath.rewind()
+            overlayClipPath.addRoundRect(dst, cornerPx, cornerPx, Path.Direction.CW)
+            canvas.clipPath(overlayClipPath)
             canvas.drawBitmap(bmp, srcRect, dst, imagePaint)
             canvas.restore()
         } else {
@@ -750,14 +900,11 @@ class ExportOverlayCompositor(
         }
         if (borderPx > 0.5f && style != null) {
             val borderArgb = style.borderColorArgb.toInt()
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.style = Paint.Style.STROKE
-                strokeWidth = borderPx
-                color = borderArgb
-                alpha = ((Color.alpha(borderArgb) / 255f) * combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
-            }
+            overlayBorderPaint.strokeWidth = borderPx
+            overlayBorderPaint.color = borderArgb
+            overlayBorderPaint.alpha = ((Color.alpha(borderArgb) / 255f) * combinedOpacity * 255f).roundToInt().coerceIn(0, 255)
             val inset = borderPx * 0.5f
-            val borderRect = RectF(
+            overlayBorderRect.set(
                 dst.left + inset,
                 dst.top + inset,
                 (dst.right - inset).coerceAtLeast(dst.left + inset),
@@ -765,9 +912,9 @@ class ExportOverlayCompositor(
             )
             if (cornerPx > 0.5f) {
                 val innerCorner = (cornerPx - inset).coerceAtLeast(0f)
-                canvas.drawRoundRect(borderRect, innerCorner, innerCorner, borderPaint)
+                canvas.drawRoundRect(overlayBorderRect, innerCorner, innerCorner, overlayBorderPaint)
             } else {
-                canvas.drawRect(borderRect, borderPaint)
+                canvas.drawRect(overlayBorderRect, overlayBorderPaint)
             }
         }
         if (maskBmp != null && maskLayerId >= 0) {
@@ -831,13 +978,17 @@ class ExportOverlayCompositor(
         } else {
             null
         }
-        val baseFamily = customBase ?: when (style?.fontFamily ?: TextFontFamily.SANS) {
-            TextFontFamily.SANS -> Typeface.SANS_SERIF
-            TextFontFamily.SERIF -> Typeface.SERIF
-            TextFontFamily.MONOSPACE -> Typeface.MONOSPACE
-            TextFontFamily.CONDENSED -> Typeface.create("sans-serif-condensed", typefaceStyle)
+        val fontFamily = style?.fontFamily ?: TextFontFamily.SANS
+        val typefaceKey = "${customPath.orEmpty()}|${fontFamily.name}|$typefaceStyle"
+        val resolvedTypeface = resolvedTypefaceCache.getOrPut(typefaceKey) {
+            val baseFamily = customBase ?: when (fontFamily) {
+                TextFontFamily.SANS -> Typeface.SANS_SERIF
+                TextFontFamily.SERIF -> Typeface.SERIF
+                TextFontFamily.MONOSPACE -> Typeface.MONOSPACE
+                TextFontFamily.CONDENSED -> Typeface.create("sans-serif-condensed", typefaceStyle)
+            }
+            Typeface.create(baseFamily, typefaceStyle)
         }
-        val resolvedTypeface = Typeface.create(baseFamily, typefaceStyle)
         val alphaInt = (resolved.opacity * 255f).roundToInt().coerceIn(0, 255)
         val layoutAlign = when (style?.alignment ?: TextAlignment.CENTER) {
             TextAlignment.LEFT -> Layout.Alignment.ALIGN_NORMAL
@@ -845,18 +996,26 @@ class ExportOverlayCompositor(
             TextAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
         }
 
+        val letterSpacingEm = style?.letterSpacingEm ?: 0f
         clipTextPaint.typeface = resolvedTypeface
         clipTextPaint.textSize = textSizePx
-        clipTextPaint.letterSpacing = style?.letterSpacingEm ?: 0f
+        clipTextPaint.letterSpacing = letterSpacingEm
         val textArgb = style?.textColorArgb?.toInt() ?: Color.WHITE
         clipTextPaint.color = textArgb
         clipTextPaint.alpha = ((Color.alpha(textArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
 
         val maxLayoutW = (safeW * clip.overlayWidthFraction.coerceIn(0.25f, 0.95f)).roundToInt().coerceAtLeast(64)
-        val layout = StaticLayout.Builder.obtain(content, 0, content.length, clipTextPaint, maxLayoutW)
-            .setAlignment(layoutAlign)
-            .setIncludePad(false)
-            .build()
+        val layout = getOrBuildTextLayout(
+            paintKind = 0,
+            paint = clipTextPaint,
+            content = content,
+            typefaceKey = typefaceKey,
+            textSizePx = textSizePx,
+            letterSpacingEm = letterSpacingEm,
+            maxLayoutW = maxLayoutW,
+            layoutAlign = layoutAlign,
+            strokePx = 0f,
+        )
 
         val cx = resolved.centerX.coerceIn(-0.5f, 1.5f) * safeW
         val cy = resolved.centerY.coerceIn(-0.5f, 1.5f) * safeH
@@ -875,10 +1034,9 @@ class ExportOverlayCompositor(
         if (style?.hasBackground == true) {
             val padX = 12f * scaleFactor
             val padY = 8f * scaleFactor
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = style.backgroundColorArgb.toInt()
-                alpha = ((Color.alpha(style.backgroundColorArgb.toInt()) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
-            }
+            val bgArgb = style.backgroundColorArgb.toInt()
+            textBgPaint.color = bgArgb
+            textBgPaint.alpha = ((Color.alpha(bgArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
             var minLineLeft = Float.POSITIVE_INFINITY
             var maxLineRight = Float.NEGATIVE_INFINITY
             for (i in 0 until layout.lineCount) {
@@ -887,8 +1045,8 @@ class ExportOverlayCompositor(
             }
             val contentLeft = if (minLineLeft.isFinite()) left + minLineLeft else left
             val contentRight = if (maxLineRight.isFinite()) left + maxLineRight else left + maxLayoutW
-            val bgRect = RectF(contentLeft - padX, top - padY, contentRight + padX, top + layout.height + padY)
-            canvas.drawRoundRect(bgRect, 8f * scaleFactor, 8f * scaleFactor, bgPaint)
+            textBgRect.set(contentLeft - padX, top - padY, contentRight + padX, top + layout.height + padY)
+            canvas.drawRoundRect(textBgRect, 8f * scaleFactor, 8f * scaleFactor, textBgPaint)
         }
 
         val activeRangeAnimator = style?.rangeAnimator?.takeIf { it.isActive }
@@ -915,12 +1073,19 @@ class ExportOverlayCompositor(
         if (style?.hasShadow != false) {
             clipShadowPaint.typeface = resolvedTypeface
             clipShadowPaint.textSize = textSizePx
-            clipShadowPaint.letterSpacing = style?.letterSpacingEm ?: 0f
+            clipShadowPaint.letterSpacing = letterSpacingEm
             clipShadowPaint.alpha = (alphaInt * 0.72f).roundToInt().coerceIn(0, 255)
-            val shadowLayout = StaticLayout.Builder.obtain(content, 0, content.length, clipShadowPaint, maxLayoutW)
-                .setAlignment(layoutAlign)
-                .setIncludePad(false)
-                .build()
+            val shadowLayout = getOrBuildTextLayout(
+                paintKind = 1,
+                paint = clipShadowPaint,
+                content = content,
+                typefaceKey = typefaceKey,
+                textSizePx = textSizePx,
+                letterSpacingEm = letterSpacingEm,
+                maxLayoutW = maxLayoutW,
+                layoutAlign = layoutAlign,
+                strokePx = 0f,
+            )
             val shadowOff = (2f * scaleFactor).coerceAtLeast(1f)
             canvas.save()
             canvas.translate(left + shadowOff, top + shadowOff)
@@ -930,18 +1095,24 @@ class ExportOverlayCompositor(
 
         val strokePx = (style?.strokeWidthFraction ?: 0f) * textSizePx
         if (strokePx > 0.5f && style != null) {
-            val strokePaint = TextPaint(clipTextPaint).apply {
-                this.style = Paint.Style.STROKE
-                strokeWidth = strokePx
-                strokeJoin = Paint.Join.ROUND
-                val strokeArgb = style.strokeColorArgb.toInt()
-                color = strokeArgb
-                alpha = ((Color.alpha(strokeArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
-            }
-            val strokeLayout = StaticLayout.Builder.obtain(content, 0, content.length, strokePaint, maxLayoutW)
-                .setAlignment(layoutAlign)
-                .setIncludePad(false)
-                .build()
+            clipStrokePaint.typeface = resolvedTypeface
+            clipStrokePaint.textSize = textSizePx
+            clipStrokePaint.letterSpacing = letterSpacingEm
+            clipStrokePaint.strokeWidth = strokePx
+            val strokeArgb = style.strokeColorArgb.toInt()
+            clipStrokePaint.color = strokeArgb
+            clipStrokePaint.alpha = ((Color.alpha(strokeArgb) / 255f) * alphaInt).roundToInt().coerceIn(0, 255)
+            val strokeLayout = getOrBuildTextLayout(
+                paintKind = 2,
+                paint = clipStrokePaint,
+                content = content,
+                typefaceKey = typefaceKey,
+                textSizePx = textSizePx,
+                letterSpacingEm = letterSpacingEm,
+                maxLayoutW = maxLayoutW,
+                layoutAlign = layoutAlign,
+                strokePx = strokePx,
+            )
             canvas.save()
             canvas.translate(left, top)
             strokeLayout.draw(canvas)
@@ -962,10 +1133,17 @@ class ExportOverlayCompositor(
         captionPaint.textSize = geom.textSizePx
 
         val maxLayoutW = (safeW - (36f * scaleFactor).roundToInt()).coerceAtLeast(64)
-        val layout = StaticLayout.Builder.obtain(text, 0, text.length, captionPaint, maxLayoutW)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setIncludePad(false)
-            .build()
+        val layout = getOrBuildTextLayout(
+            paintKind = 3,
+            paint = captionPaint,
+            content = text,
+            typefaceKey = "CAPTION_DEFAULT_BOLD",
+            textSizePx = geom.textSizePx,
+            letterSpacingEm = 0f,
+            maxLayoutW = maxLayoutW,
+            layoutAlign = Layout.Alignment.ALIGN_CENTER,
+            strokePx = 0f,
+        )
 
         var maxLineW = 0f
         for (i in 0 until layout.lineCount) {
@@ -976,7 +1154,7 @@ class ExportOverlayCompositor(
         val cx = geom.centerX
         val cy = geom.centerY
         val top = cy - layout.height * 0.5f
-        val rect = RectF(
+        captionBgRect.set(
             (cx - maxLineW / 2f - padX).coerceAtLeast(16f),
             top - padY,
             (cx + maxLineW / 2f + padX).coerceAtMost(safeW - 16f),
@@ -987,14 +1165,57 @@ class ExportOverlayCompositor(
         if (abs(geom.rotationDegrees) >= 0.05f) {
             canvas.rotate(geom.rotationDegrees, cx, cy)
         }
-        canvas.drawRoundRect(rect, radius, radius, captionBgPaint)
+        canvas.drawRoundRect(captionBgRect, radius, radius, captionBgPaint)
         canvas.translate(cx - maxLayoutW / 2f, top)
         layout.draw(canvas)
         canvas.restore()
     }
 
+    // Invariant: paintKind 0/1/2/3 maps 1:1 to clipTextPaint/clipShadowPaint/clipStrokePaint/captionPaint,
+    // which must not be mutated between getOrBuildTextLayout() and layout.draw(canvas).
+    private fun getOrBuildTextLayout(
+        paintKind: Int,
+        paint: TextPaint,
+        content: String,
+        typefaceKey: String,
+        textSizePx: Float,
+        letterSpacingEm: Float,
+        maxLayoutW: Int,
+        layoutAlign: Layout.Alignment,
+        strokePx: Float,
+    ): StaticLayout {
+        val key = TextLayoutCacheKey(
+            paintKind = paintKind,
+            content = content,
+            typefaceKey = typefaceKey,
+            textSizeBits = textSizePx.toRawBits(),
+            letterSpacingBits = letterSpacingEm.toRawBits(),
+            maxLayoutW = maxLayoutW,
+            alignOrdinal = layoutAlign.ordinal,
+            strokePxBits = strokePx.toRawBits(),
+        )
+        textLayoutCache[key]?.let { return it }
+        val built = StaticLayout.Builder.obtain(content, 0, content.length, paint, maxLayoutW)
+            .setAlignment(layoutAlign)
+            .setIncludePad(false)
+            .build()
+        textLayoutCache[key] = built
+        if (textLayoutCache.size > MAX_TEXT_LAYOUT_CACHE_ENTRIES) {
+            val iter = textLayoutCache.entries.iterator()
+            if (iter.hasNext()) {
+                iter.next()
+                iter.remove()
+            }
+        }
+        return built
+    }
+
     /** CPU BT.601 YCbCr chroma key matching [ChromaKeyGlEffect] for exported PiP video frames. */
-    private fun applyCpuYCbCrChromaKey(src: Bitmap, config: ChromaKeyConfig): Bitmap {
+    private fun applyCpuYCbCrChromaKey(
+        src: Bitmap,
+        config: ChromaKeyConfig,
+        reuseTarget: Bitmap? = null,
+    ): Bitmap {
         val safeCfg = config.sanitized()
         val w = src.width
         val h = src.height
@@ -1114,7 +1335,16 @@ class ExportOverlayCompositor(
             }
         }
 
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val out = when {
+            src.isMutable && src.config == Bitmap.Config.ARGB_8888 -> src
+            reuseTarget != null &&
+                !reuseTarget.isRecycled &&
+                reuseTarget.isMutable &&
+                reuseTarget.config == Bitmap.Config.ARGB_8888 &&
+                reuseTarget.width == w &&
+                reuseTarget.height == h -> reuseTarget
+            else -> Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        }
         out.setPixels(pixels, 0, w, 0, 0, w, h)
         return out
     }
@@ -1195,6 +1425,8 @@ class ExportOverlayCompositor(
 
     companion object {
         private const val PIP_QUANTIZE_MS = 33L
+        private const val CAPTION_MARGIN_US = 1_500_000L
+        private const val MAX_TEXT_LAYOUT_CACHE_ENTRIES = 32
         private const val MAX_COMPOSITOR_LONG_EDGE = 1920
 
         // Lazy static-overlay LRU bounds (4 GB RAM target): at most 16 decoded overlay bitmaps and
