@@ -537,7 +537,7 @@ private fun PreviewDynamicLayers(
                     .map { it.second }
             }
         }
-        val boundaryMs by boundaryMsFlow.collectAsStateWithLifecycle(initialValue = playheadFlow.value)
+        val boundaryMs by boundaryMsFlow.collectAsStateWithLifecycle(initialValue = Long.MIN_VALUE)
         boundaryMs
     }
     val pipPoolVersion by engine.pipPoolVersion.collectAsStateWithLifecycle()
@@ -1038,10 +1038,7 @@ private fun MainVideoTransformLayer(
                 .map { ms -> MainTrackTimeline.activeAt(videoWindows, ms)?.clip?.id }
                 .distinctUntilChanged()
         }
-        val initialClipId = remember(videoWindows) {
-            MainTrackTimeline.activeAt(videoWindows, playheadFlow.value)?.clip?.id
-        }
-        val activeClipId by activeClipIdFlow.collectAsStateWithLifecycle(initialValue = initialClipId)
+        val activeClipId by activeClipIdFlow.collectAsStateWithLifecycle(initialValue = null)
         activeWindow = remember(videoWindows, activeClipId) {
             activeClipId?.let { id -> videoWindows.firstOrNull { it.clip.id == id } }
         }

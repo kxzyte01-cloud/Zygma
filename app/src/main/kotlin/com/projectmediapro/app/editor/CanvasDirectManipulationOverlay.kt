@@ -145,7 +145,7 @@ internal fun CanvasDirectManipulationOverlay(
                 .distinctUntilChanged()
         }
         val isVisible by isVisibleFlow.collectAsStateWithLifecycle(
-            initialValue = playheadFlow.value in winStartMs until winEndMs,
+            initialValue = false,
         )
         remember(loaded, isVisible, winStartMs, liveOverride, stageWidthPx, stageHeightPx, selectedTarget) {
             if (!isVisible) {
