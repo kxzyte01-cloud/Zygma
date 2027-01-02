@@ -187,14 +187,25 @@ class EditorProjectStore(
             if (remappedCaptions != null) {
                 runCatching { withContext(ioDispatcher) { captions.save(remappedCaptions) } }
             }
-            val index = runCatching { withContext(ioDispatcher) { media.index(targetProject) } }
-                .getOrElse {
-                    EditorMediaIndex(
-                        clipFilePaths = latest.clipFilePaths,
-                        overlayFilePaths = latest.overlayFilePaths,
-                        missingClipIds = List(latest.missingMediaCount) { "" },
-                    )
-                }
+            val index = if (!resetHistoryOnSave &&
+                latest.missingMediaCount == 0 &&
+                hasSameMediaBindings(previousProject, targetProject)
+            ) {
+                EditorMediaIndex(
+                    clipFilePaths = latest.clipFilePaths,
+                    overlayFilePaths = latest.overlayFilePaths,
+                    missingClipIds = emptyList(),
+                )
+            } else {
+                runCatching { withContext(ioDispatcher) { media.index(targetProject) } }
+                    .getOrElse {
+                        EditorMediaIndex(
+                            clipFilePaths = latest.clipFilePaths,
+                            overlayFilePaths = latest.overlayFilePaths,
+                            missingClipIds = List(latest.missingMediaCount) { "" },
+                        )
+                    }
+            }
             _uiState.update { state ->
                 val base = state as? EditorUiState.Loaded ?: latest
                 base.synced(
@@ -378,7 +389,9 @@ class EditorProjectStore(
         }
 
         withContext(NonCancellable) {
-            val index = if (projectChanged) {
+            val index = if (projectChanged &&
+                (latest.missingMediaCount > 0 || !hasSameMediaBindings(previousProject, targetProject))
+            ) {
                 runCatching { withContext(ioDispatcher) { media.index(targetProject) } }
                     .getOrElse {
                         EditorMediaIndex(
@@ -458,4 +471,28 @@ class EditorProjectStore(
         importProgressPercent = null,
         error = EditorError.SAVE_FAILED,
     )
+
+    private fun hasSameMediaBindings(a: Project, b: Project): Boolean {
+        val tracksA = a.tracks
+        val tracksB = b.tracks
+        if (tracksA.size != tracksB.size) return false
+        for (i in tracksA.indices) {
+            val ta = tracksA[i]
+            val tb = tracksB[i]
+            if (ta.type != tb.type || ta.clips.size != tb.clips.size) return false
+            for (j in ta.clips.indices) {
+                val ca = ta.clips[j]
+                val cb = tb.clips[j]
+                if (ca.id != cb.id ||
+                    ca.mediaUri != cb.mediaUri ||
+                    ca.isVideo != cb.isVideo ||
+                    ca.isMorphShape != cb.isMorphShape ||
+                    ca.isBrushStroke != cb.isBrushStroke
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
 }

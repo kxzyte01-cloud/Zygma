@@ -68,19 +68,41 @@ internal object MediaProbe {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(file.absolutePath)
+            var audioFormat: MediaFormat? = null
+            var audioTrackIndex = -1
+            var bestAudioDurUs = 0L
+            var bestAnyDurUs = 0L
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                if (!mime.startsWith("audio/")) continue
-                val durationMs = resolveDurationMs(file, audioOnly = true)
-                if (durationMs <= 0L) return null
-                return AudioInfo(
-                    durationMs = durationMs,
-                    sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
-                    channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
-                )
+                val durUs = format.durationUsOrZero()
+                if (durUs > bestAnyDurUs) bestAnyDurUs = durUs
+                if (mime.startsWith("audio/")) {
+                    if (audioFormat == null) {
+                        audioFormat = format
+                        audioTrackIndex = index
+                    }
+                    if (durUs > bestAudioDurUs) bestAudioDurUs = durUs
+                }
             }
-            return null
+            val format = audioFormat ?: return null
+            // Prefer already-parsed container duration before opening a separate MediaMetadataRetriever.
+            val containerMs = (bestAudioDurUs / MICROS_PER_MS).coerceAtLeast(0L)
+                .takeIf { it > 0L }
+                ?: (bestAnyDurUs / MICROS_PER_MS).coerceAtLeast(0L)
+            val durationMs = if (containerMs > 0L) {
+                containerMs
+            } else {
+                retrieverDurationMs(file)
+                    .takeIf { it > 0L }
+                    ?: scanTrackLastSampleDurationMs(extractor, audioTrackIndex)
+            }
+            if (durationMs <= 0L) return null
+            return AudioInfo(
+                durationMs = durationMs,
+                sampleRateHz = format.intOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE),
+                channelCount = format.intOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1),
+            )
         } catch (ignored: IOException) {
             return null
         } catch (ignored: RuntimeException) {
@@ -96,12 +118,23 @@ internal object MediaProbe {
         try {
             extractor.setDataSource(file.absolutePath)
             var videoFormat: MediaFormat? = null
+            var videoTrackIndex = -1
             var hasAudio = false
+            var bestVideoDurUs = 0L
+            var bestAnyDurUs = 0L
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                val durUs = format.durationUsOrZero()
+                if (durUs > bestAnyDurUs) bestAnyDurUs = durUs
                 when {
-                    mime.startsWith("video/") && videoFormat == null -> videoFormat = format
+                    mime.startsWith("video/") -> {
+                        if (videoFormat == null) {
+                            videoFormat = format
+                            videoTrackIndex = index
+                        }
+                        if (durUs > bestVideoDurUs) bestVideoDurUs = durUs
+                    }
                     mime.startsWith("audio/") -> hasAudio = true
                 }
             }
@@ -109,11 +142,22 @@ internal object MediaProbe {
             val width = format.intOrDefault(MediaFormat.KEY_WIDTH, 0)
             val height = format.intOrDefault(MediaFormat.KEY_HEIGHT, 0)
             if (width <= 0 || height <= 0) return null
-            val durationMs = resolveDurationMs(file, audioOnly = false)
+
+            // Single MediaMetadataRetriever open recovers both authoritative MP4/MOV tkhd rotation
+            // and container duration in one IPC pass instead of opening the file twice.
+            val (retrieverDurationMs, retrieverRotation) = readRetrieverDurationAndRotation(file)
+            val containerMs = (bestVideoDurUs / MICROS_PER_MS).coerceAtLeast(0L)
+                .takeIf { it > 0L }
+                ?: (bestAnyDurUs / MICROS_PER_MS).coerceAtLeast(0L)
+            val durationMs = when {
+                retrieverDurationMs > 0L -> retrieverDurationMs
+                containerMs > 0L -> containerMs
+                else -> scanTrackLastSampleDurationMs(extractor, videoTrackIndex)
+            }
             return VideoInfo(
                 width = width,
                 height = height,
-                rotationDegrees = resolveRotationDegrees(file, format),
+                rotationDegrees = normalizeRotation(retrieverRotation ?: format.intOrDefault(MediaFormat.KEY_ROTATION, 0)),
                 frameRate = format.floatOrDefault(MediaFormat.KEY_FRAME_RATE, DEFAULT_FRAME_RATE)
                     .takeIf { it > 0f } ?: DEFAULT_FRAME_RATE,
                 durationMs = durationMs,
@@ -129,25 +173,47 @@ internal object MediaProbe {
     }
 
 
-
     /**
-     * Container-level rotation (MP4/MOV tkhd matrix) is authoritative and usually absent from the
-     * track [MediaFormat]; read it via [MediaMetadataRetriever] exactly like the export path
-     * (Media3VideoExporter.probeFirstVideoDimensions) and only fall back to track-level
-     * KEY_ROTATION so rotated imports report their true display dimensions.
+     * Reads both container duration and authoritative MP4/MOV tkhd rotation from a single
+     * [MediaMetadataRetriever] handle (matching Media3VideoExporter.probeFirstVideoDimensions).
      */
-    private fun resolveRotationDegrees(file: File, format: MediaFormat): Int {
+    private fun readRetrieverDurationAndRotation(file: File): Pair<Long, Int?> {
         val retriever = MediaMetadataRetriever()
-        val fromRetriever = try {
+        return try {
             retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()
+            durMs to rot
         } catch (ignored: Exception) {
-            null
+            0L to null
         } finally {
             runCatching { retriever.release() }
         }
-        return normalizeRotation(fromRetriever ?: format.intOrDefault(MediaFormat.KEY_ROTATION, 0))
     }
+
+
+    private fun scanTrackLastSampleDurationMs(extractor: MediaExtractor, trackIndex: Int): Long {
+        if (trackIndex < 0) return 0L
+        return try {
+            extractor.selectTrack(trackIndex)
+            var lastUs = 0L
+            var scanned = 0
+            while (scanned < MAX_SCAN_SAMPLES) {
+                val sampleTime = extractor.sampleTime
+                if (sampleTime < 0L) break
+                if (sampleTime > lastUs) lastUs = sampleTime
+                if (!extractor.advance()) break
+                scanned++
+            }
+            (lastUs / MICROS_PER_MS).coerceAtLeast(0L)
+        } catch (ignored: RuntimeException) {
+            0L
+        }
+    }
+
+
+    private fun MediaFormat.durationUsOrZero(): Long =
+        if (containsKey(MediaFormat.KEY_DURATION)) runCatching { getLong(MediaFormat.KEY_DURATION) }.getOrDefault(0L) else 0L
 
     private fun extractorTrackDurationMs(file: File, mimePrefix: String): Long {
         val extractor = MediaExtractor()
@@ -186,18 +252,7 @@ internal object MediaProbe {
                     break
                 }
             }
-            if (trackIndex < 0) return 0L
-            extractor.selectTrack(trackIndex)
-            var lastUs = 0L
-            var scanned = 0
-            while (scanned < MAX_SCAN_SAMPLES) {
-                val sampleTime = extractor.sampleTime
-                if (sampleTime < 0L) break
-                if (sampleTime > lastUs) lastUs = sampleTime
-                if (!extractor.advance()) break
-                scanned++
-            }
-            (lastUs / MICROS_PER_MS).coerceAtLeast(0L)
+            scanTrackLastSampleDurationMs(extractor, trackIndex)
         } catch (ignored: IOException) {
             0L
         } catch (ignored: RuntimeException) {

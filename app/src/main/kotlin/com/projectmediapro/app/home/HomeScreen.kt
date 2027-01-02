@@ -138,15 +138,28 @@ class HomeViewModel(
     val effects: Flow<HomeEffect> = _effects.receiveAsFlow()
 
     private var refreshJob: Job? = null
+    private var hasCompletedInitialLoad: Boolean = false
+    private var refreshPending: Boolean = false
 
     init {
         refresh()
     }
 
-    fun refresh() {
-        refreshJob?.cancel()
+    fun refresh(force: Boolean = false) {
+        if (refreshJob?.isActive == true) {
+            // Coalesce cold-start ON_RESUME into the in-flight initial load; queue one follow-up pass afterwards.
+            if (force || hasCompletedInitialLoad) {
+                refreshPending = true
+            }
+            return
+        }
+        refreshPending = false
         refreshJob = viewModelScope.launch {
-            refreshInternal()
+            do {
+                refreshPending = false
+                refreshInternal()
+                hasCompletedInitialLoad = true
+            } while (refreshPending)
         }
     }
 
@@ -187,7 +200,7 @@ class HomeViewModel(
             val title = rawTitle.trim().ifBlank { "Untitled Edit" }
             try {
                 val created = withContext(ioDispatcher) { projectRepository.createProject(title) }
-                refreshInternal()
+                refreshJob?.cancel(); refreshInternal()
                 _effects.send(HomeEffect.OpenProject(created.id))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -208,7 +221,7 @@ class HomeViewModel(
                 if (renamed == null) {
                     _uiState.update { it.copy(errorMessage = "Project no longer exists.") }
                 }
-                refreshInternal()
+                refreshJob?.cancel(); refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (ignored: Exception) {
@@ -226,7 +239,7 @@ class HomeViewModel(
                 if (duplicated == null) {
                     _uiState.update { it.copy(errorMessage = "Could not duplicate project.") }
                 }
-                refreshInternal()
+                refreshJob?.cancel(); refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (ignored: Exception) {
@@ -241,7 +254,7 @@ class HomeViewModel(
                 withContext(ioDispatcher) {
                     projectRepository.deleteProject(projectId)
                 }
-                refreshInternal()
+                refreshJob?.cancel(); refreshInternal()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (ignored: Exception) {

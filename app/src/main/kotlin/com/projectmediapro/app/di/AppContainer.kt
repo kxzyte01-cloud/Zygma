@@ -66,114 +66,128 @@ class AppContainer(appContext: Context) {
     private val context: Context = appContext.applicationContext
 
 
-    val themePreferencesStore: ThemePreferencesStore = DataStoreThemePreferencesStore(context)
-    val privacyPolicyDataSource: PrivacyPolicyDataSource = RawResourcePrivacyPolicyDataSource(context)
+    val themePreferencesStore: ThemePreferencesStore by lazy { DataStoreThemePreferencesStore(context) }
+    val privacyPolicyDataSource: PrivacyPolicyDataSource by lazy { RawResourcePrivacyPolicyDataSource(context) }
 
 
-    val mediaStorage: ProjectMediaStorage = ProjectMediaStorage(
-        rootDirectory = File(context.filesDir, "media"),
-    )
+    val mediaStorage: ProjectMediaStorage by lazy {
+        ProjectMediaStorage(rootDirectory = File(context.filesDir, "media"))
+    }
     val fontsDirectory: File = File(context.filesDir, "fonts")
     val customFontStorage: CustomFontStorage by lazy { CustomFontStorage(fontsDirectory = fontsDirectory) }
     val motionPacksDirectory: File = File(context.filesDir, "motion_lyric_packs")
     val motionLyricPackStorage: MotionLyricPackStorage by lazy { MotionLyricPackStorage(packsDirectory = motionPacksDirectory) }
 
 
-    val videoImporter: VideoImporter = AndroidVideoImporter(context = context, storage = mediaStorage)
-    val audioImporter: AudioImporter = AndroidAudioImporter(context = context, storage = mediaStorage)
-    val overlayImporter: OverlayImporter = AndroidOverlayImporter(context = context, storage = mediaStorage)
+    val videoImporter: VideoImporter by lazy { AndroidVideoImporter(context = context, storage = mediaStorage) }
+    val audioImporter: AudioImporter by lazy { AndroidAudioImporter(context = context, storage = mediaStorage) }
+    val overlayImporter: OverlayImporter by lazy { AndroidOverlayImporter(context = context, storage = mediaStorage) }
 
 
-    val captionRepository: CaptionRepository = FileCaptionRepository(
-        directory = File(context.filesDir, "captions"),
-    )
+    val captionRepository: CaptionRepository by lazy {
+        FileCaptionRepository(directory = File(context.filesDir, "captions"))
+    }
 
 
-    val projectRepository: ProjectRepository = FileProjectRepository(
-        directory = File(context.filesDir, "projects"),
-        mediaStorage = mediaStorage,
-        onProjectDeleted = { projectId -> captionRepository.deleteCaptions(projectId) },
-        onProjectDuplicated = { sourceProjectId, targetProjectId ->
-            captionRepository.loadCaptions(sourceProjectId)?.let { document ->
-                captionRepository.saveCaptions(document.copy(projectId = targetProjectId))
-            }
-        },
-    )
+    val projectRepository: ProjectRepository by lazy {
+        FileProjectRepository(
+            directory = File(context.filesDir, "projects"),
+            mediaStorage = mediaStorage,
+            onProjectDeleted = { projectId -> captionRepository.deleteCaptions(projectId) },
+            onProjectDuplicated = { sourceProjectId, targetProjectId ->
+                captionRepository.loadCaptions(sourceProjectId)?.let { document ->
+                    captionRepository.saveCaptions(document.copy(projectId = targetProjectId))
+                }
+            },
+        )
+    }
 
 
-    val templateMediaStorage: ProjectMediaStorage = ProjectMediaStorage(
-        rootDirectory = File(context.filesDir, "template_media"),
-    )
+    val templateMediaStorage: ProjectMediaStorage by lazy {
+        ProjectMediaStorage(rootDirectory = File(context.filesDir, "template_media"))
+    }
     // NOTE: template media imports intentionally reuse the PROJECT media importers (see
     // templateProjectCreator below); no separate template_*Importer wiring is needed.
 
 
-    val templateRepository: TemplateRepository = FileTemplateRepository(
-        directory = File(context.filesDir, "templates"),
-        mediaStorage = templateMediaStorage,
-    )
+    val templateRepository: TemplateRepository by lazy {
+        FileTemplateRepository(
+            directory = File(context.filesDir, "templates"),
+            mediaStorage = templateMediaStorage,
+        )
+    }
 
 
-    val templateProjectCreator: TemplateProjectCreator = TemplateProjectCreator(
-        projectRepository = projectRepository,
-        projectMediaStorage = mediaStorage,
-        templateMediaStorage = templateMediaStorage,
-        videoImporter = videoImporter,
-        audioImporter = audioImporter,
-        overlayImporter = overlayImporter,
-        captionRepository = captionRepository,
-    )
+    val templateProjectCreator: TemplateProjectCreator by lazy {
+        TemplateProjectCreator(
+            projectRepository = projectRepository,
+            projectMediaStorage = mediaStorage,
+            templateMediaStorage = templateMediaStorage,
+            videoImporter = videoImporter,
+            audioImporter = audioImporter,
+            overlayImporter = overlayImporter,
+            captionRepository = captionRepository,
+        )
+    }
 
 
-    val projectTemplateSaver: ProjectTemplateSaver = ProjectTemplateSaver(
-        templateRepository = templateRepository,
-        projectMediaStorage = mediaStorage,
-        templateMediaStorage = templateMediaStorage,
-    )
+    val projectTemplateSaver: ProjectTemplateSaver by lazy {
+        ProjectTemplateSaver(
+            templateRepository = templateRepository,
+            projectMediaStorage = mediaStorage,
+            templateMediaStorage = templateMediaStorage,
+        )
+    }
 
 
-    val videoExporter: VideoExporter = Media3VideoExporter(context = context)
-    val freezeFrameExtractor: FreezeFrameExtractor = AndroidFreezeFrameExtractor()
-    val videoAudioExtractor: VideoAudioExtractor = AndroidVideoAudioExtractor()
-    val exportSaver: ExportSaver = AndroidExportSaver(context = context)
-    val exportForegroundController: ExportForegroundController = AndroidExportForegroundController(context = context)
-    val frameSnapshotSaver: FrameSnapshotSaver = AndroidFrameSnapshotSaver(context = context)
+    val videoExporter: VideoExporter by lazy { Media3VideoExporter(context = context) }
+    val freezeFrameExtractor: FreezeFrameExtractor by lazy { AndroidFreezeFrameExtractor() }
+    val videoAudioExtractor: VideoAudioExtractor by lazy { AndroidVideoAudioExtractor() }
+    val exportSaver: ExportSaver by lazy { AndroidExportSaver(context = context) }
+    val exportForegroundController: ExportForegroundController by lazy { AndroidExportForegroundController(context = context) }
+    val frameSnapshotSaver: FrameSnapshotSaver by lazy { AndroidFrameSnapshotSaver(context = context) }
     val exportTempDirectory: File = File(context.cacheDir, "exports")
     val cacheSpaceProvider: () -> Long = { usableBytesNear(exportTempDirectory) }
 
 
     val pcmSpoolDirectory: File = File(context.cacheDir, "pcm_spool")
-    val pcmAudioExtractor: PcmAudioExtractor = MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory)
+    val pcmAudioExtractor: PcmAudioExtractor by lazy { MediaCodecPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory) }
     val onnxModelsDirectory: File = File(context.filesDir, "onnx_models")
-    val onnxModelManager: OnnxModelManager = OnnxModelManager(modelsDirectory = onnxModelsDirectory).also {
-        val threads = DeviceMemoryBudget.resolve(context).aiIntraOpThreads
-        AutoCutoutRegistry.setIntraOpThreads(threads)
-        DepthBlurRegistry.setIntraOpThreads(threads)
-        it.refreshStateAsync()
-    }
     val aiIntraOpThreads: Int by lazy { DeviceMemoryBudget.resolve(context).aiIntraOpThreads }
-    val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine = LyricsIsolationAndAlignEngine(
-        stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),
-        monoExtractor = pcmAudioExtractor,
-        sherpaBackend = ReflectiveSherpaBackend(intraOpThreads = aiIntraOpThreads),
-    )
-    val transcriptionEngine: TranscriptionEngine = OfflineHeuristicTranscriptionEngine()
+    val onnxModelManager: OnnxModelManager by lazy {
+        OnnxModelManager(modelsDirectory = onnxModelsDirectory).also {
+            val threads = aiIntraOpThreads
+            AutoCutoutRegistry.setIntraOpThreads(threads)
+            DepthBlurRegistry.setIntraOpThreads(threads)
+            it.refreshStateAsync()
+        }
+    }
+    val lyricsIsolationAndAlignEngine: LyricsIsolationAndAlignEngine by lazy {
+        LyricsIsolationAndAlignEngine(
+            stereoExtractor = MediaCodecStereoPcmAudioExtractor(spoolDirectory = pcmSpoolDirectory),
+            monoExtractor = pcmAudioExtractor,
+            sherpaBackend = ReflectiveSherpaBackend(intraOpThreads = aiIntraOpThreads),
+        )
+    }
+    val transcriptionEngine: TranscriptionEngine by lazy { OfflineHeuristicTranscriptionEngine() }
 
 
-    val storageInspector: AppStorageInspector = AppStorageInspector(
-        projectsMediaDirs = listOf(
-            File(context.filesDir, "projects"),
-            File(context.filesDir, "media"),
-            File(context.filesDir, "captions"),
-            File(context.filesDir, "templates"),
-            File(context.filesDir, "template_media"),
-            fontsDirectory,
-            File(context.filesDir, "luts"),
-            motionPacksDirectory,
-        ),
-        modelDirs = listOf(onnxModelsDirectory),
-        exportCacheDir = exportTempDirectory,
-    )
+    val storageInspector: AppStorageInspector by lazy {
+        AppStorageInspector(
+            projectsMediaDirs = listOf(
+                File(context.filesDir, "projects"),
+                File(context.filesDir, "media"),
+                File(context.filesDir, "captions"),
+                File(context.filesDir, "templates"),
+                File(context.filesDir, "template_media"),
+                fontsDirectory,
+                File(context.filesDir, "luts"),
+                motionPacksDirectory,
+            ),
+            modelDirs = listOf(onnxModelsDirectory),
+            exportCacheDir = exportTempDirectory,
+        )
+    }
 
 
     val appVersionName: String = BuildConfig.VERSION_NAME

@@ -42,8 +42,16 @@ internal object AtomicFileStore {
         tempPrefix: String,
         content: String,
         failureMessage: String,
+        syncToDisk: Boolean = true,
     ) {
-        writeBytesAtomically(directory, targetFile, tempPrefix, content.toByteArray(Charsets.UTF_8), failureMessage)
+        writeBytesAtomically(
+            directory = directory,
+            targetFile = targetFile,
+            tempPrefix = tempPrefix,
+            bytes = content.toByteArray(Charsets.UTF_8),
+            failureMessage = failureMessage,
+            syncToDisk = syncToDisk,
+        )
     }
 
     fun writeBytesAtomically(
@@ -52,6 +60,7 @@ internal object AtomicFileStore {
         tempPrefix: String,
         bytes: ByteArray,
         failureMessage: String,
+        syncToDisk: Boolean = true,
     ) {
         ensureDirectory(directory, "atomic write")
         val tempFile = File(directory, "$tempPrefix.${UUID.randomUUID()}.tmp")
@@ -59,7 +68,9 @@ internal object AtomicFileStore {
             FileOutputStream(tempFile).use { output ->
                 output.write(bytes)
                 output.flush()
-                output.fd.sync()
+                if (syncToDisk) {
+                    output.fd.sync()
+                }
             }
             atomicMove(tempFile, targetFile)
         } catch (cancelled: CancellationException) {

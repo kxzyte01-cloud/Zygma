@@ -29,22 +29,36 @@ class FileProjectRepository(
     private val onProjectDuplicated: (suspend (sourceProjectId: String, targetProjectId: String) -> Unit)? = null,
 ) : ProjectRepository {
 
+    private data class CachedProjectEntry(
+        val lastModified: Long,
+        val length: Long,
+        val project: Project?,
+        val unsupportedSchemaVersion: Int?,
+    )
+
     private val mutex = Mutex()
     private val deletedProjectIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    // Confined to [mutex]: avoids double disk reads across listProjects() + listUnsupportedSchemaVersions()
+    // and eliminates redundant JSON deserialization on every Home ON_RESUME.
+    private val fileCache = HashMap<String, CachedProjectEntry>()
 
     override suspend fun listProjects(): List<Project> = runOnIo {
         mutex.withLock {
             AtomicFileStore.ensureDirectory(directory, "projects")
             val files = directory.listFiles() ?: throw IOException("Could not list project directory: ${directory.absolutePath}")
+            val seenIds = HashSet<String>(files.size)
             val projects = mutableListOf<Project>()
             for (file in files) {
                 if (!file.isFile || !file.name.endsWith(FILE_SUFFIX)) continue
                 val fileId = file.name.removeSuffix(FILE_SUFFIX)
                 if (!isValidId(fileId)) continue
-                val project = readProjectSafely(file) ?: continue
+                seenIds.add(fileId)
+                val entry = loadOrRefreshEntryLocked(fileId, file)
+                val project = entry.project ?: continue
                 if (project.id != fileId || !isSupportedSchema(project.schemaVersion)) continue
                 projects.add(project)
             }
+            fileCache.keys.retainAll(seenIds)
             projects.sortedWith(compareByDescending<Project> { it.updatedAt }.thenBy { it.id })
         }
     }
@@ -53,17 +67,18 @@ class FileProjectRepository(
         mutex.withLock {
             if (!directory.isDirectory) return@withLock emptyList()
             val files = directory.listFiles() ?: return@withLock emptyList()
+            val seenIds = HashSet<String>(files.size)
             val unsupported = mutableListOf<Int>()
             for (file in files) {
                 if (!file.isFile || !file.name.endsWith(FILE_SUFFIX)) continue
                 val fileId = file.name.removeSuffix(FILE_SUFFIX)
                 if (!isValidId(fileId)) continue
-                val raw = AtomicFileStore.readUtf8OrNull(file) ?: continue
-                val version = ProjectSerializer.peekSchemaVersion(raw) ?: continue
-                if (!isSupportedSchema(version)) {
-                    unsupported.add(version)
-                }
+                seenIds.add(fileId)
+                val entry = loadOrRefreshEntryLocked(fileId, file)
+                val version = entry.unsupportedSchemaVersion ?: continue
+                unsupported.add(version)
             }
+            fileCache.keys.retainAll(seenIds)
             unsupported.sorted()
         }
     }
@@ -75,8 +90,11 @@ class FileProjectRepository(
                 if (!directory.exists()) return@withLock null
                 AtomicFileStore.ensureDirectory(directory, "projects")
                 val file = projectFile(id)
-                if (!file.isFile) return@withLock null
-                val project = readProjectSafely(file) ?: return@withLock null
+                if (!file.isFile) {
+                    fileCache.remove(id)
+                    return@withLock null
+                }
+                val project = loadOrRefreshEntryLocked(id, file).project ?: return@withLock null
                 project.takeIf { it.id == id && isSupportedSchema(it.schemaVersion) }
             }
         }
@@ -119,7 +137,8 @@ class FileProjectRepository(
                     durationMs = project.timelineDurationMs(),
                     updatedAt = clock(),
                 )
-                writeProjectAtomically(updated)
+                // Skip hardware fsync on high-frequency interactive edits; atomic rename remains crash/OOM-safe.
+                writeProjectAtomically(updated, syncToDisk = false)
             }
         }
     }
@@ -220,6 +239,7 @@ class FileProjectRepository(
                     val target = projectFile(id)
                     if (target.exists() && !target.delete()) throw IOException("Could not delete project file: ${target.name}")
                     deletedProjectIds.add(id)
+                    fileCache.remove(id)
                 }
                 var mediaFailure: Exception? = null
                 try {
@@ -254,6 +274,7 @@ class FileProjectRepository(
             try {
                 mutex.withLock {
                     AtomicFileStore.deleteQuietly(projectFile(newId))
+                    fileCache.remove(newId)
                 }
                 mediaStorage?.deleteProjectMedia(newId)
                 onProjectDeleted?.invoke(newId)
@@ -270,6 +291,38 @@ class FileProjectRepository(
 
     private fun projectFile(id: String): File = File(directory, "$id$FILE_SUFFIX")
 
+    private fun loadOrRefreshEntryLocked(fileId: String, file: File): CachedProjectEntry {
+        val mtime = file.lastModified()
+        val length = file.length()
+        val cached = fileCache[fileId]
+        if (cached != null && cached.lastModified == mtime && cached.length == length) {
+            return cached
+        }
+        val raw = AtomicFileStore.readUtf8OrNull(file)
+            ?: return CachedProjectEntry(mtime, length, project = null, unsupportedSchemaVersion = null)
+        val peekedVersion = ProjectSerializer.peekSchemaVersion(raw)
+        val unsupported = peekedVersion?.takeUnless { isSupportedSchema(it) }
+        val project = if (unsupported != null) {
+            null
+        } else {
+            try {
+                ProjectSerializer.deserialize(raw)
+            } catch (ignored: SerializationException) {
+                null
+            } catch (ignored: IllegalArgumentException) {
+                null
+            }
+        }
+        val entry = CachedProjectEntry(
+            lastModified = mtime,
+            length = length,
+            project = project,
+            unsupportedSchemaVersion = unsupported,
+        )
+        fileCache[fileId] = entry
+        return entry
+    }
+
     private fun readProjectSafely(file: File): Project? {
         return try {
             val raw = AtomicFileStore.readUtf8OrNull(file) ?: return null
@@ -281,13 +334,21 @@ class FileProjectRepository(
         }
     }
 
-    private fun writeProjectAtomically(project: Project) {
+    private fun writeProjectAtomically(project: Project, syncToDisk: Boolean = true) {
+        val target = projectFile(project.id)
         AtomicFileStore.writeUtf8Atomically(
             directory = directory,
-            targetFile = projectFile(project.id),
+            targetFile = target,
             tempPrefix = "$FILE_SUFFIX.${project.id}",
             content = ProjectSerializer.serialize(project),
             failureMessage = "Failed to write project atomically",
+            syncToDisk = syncToDisk,
+        )
+        fileCache[project.id] = CachedProjectEntry(
+            lastModified = target.lastModified(),
+            length = target.length(),
+            project = project,
+            unsupportedSchemaVersion = project.schemaVersion.takeUnless { isSupportedSchema(it) },
         )
     }
 
