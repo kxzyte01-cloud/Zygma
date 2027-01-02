@@ -120,11 +120,12 @@ class Media3VideoExporter(
         captionDocument: CaptionDocument?,
         onProgress: (Int) -> Unit,
     ) {
-        val (srcW, srcH) = probeFirstVideoDimensions(project, mediaStorage)
+        val hasAudioCache = HashMap<String, Boolean>()
+        val (srcW, srcH) = probeFirstVideoDimensions(project, mediaStorage, hasAudioCache)
         val spec = ExportResolutionPlanner.plan(project, srcW, srcH)
         val silentGapFile = File(outputFile.parentFile ?: appContext.cacheDir, "silence_gap_${System.nanoTime()}.wav")
         try {
-            val (primaryComposition, primaryCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
+            val (primaryComposition, primaryCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument, hasAudioCache)
             try {
                 try {
                     runTransformer(
@@ -151,7 +152,7 @@ class Media3VideoExporter(
                     throw primaryErr
                 }
                 runCatching { if (outputFile.exists()) outputFile.delete() }
-                val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument)
+                val (fallbackComposition, fallbackCompositor) = buildComposition(project, mediaStorage, spec, silentGapFile, captionDocument, hasAudioCache)
                 try {
                     runTransformer(
                         composition = fallbackComposition,
@@ -189,6 +190,7 @@ class Media3VideoExporter(
         spec: ExportSpec,
         silentGapFile: File,
         captionDocument: CaptionDocument?,
+        hasAudioCache: MutableMap<String, Boolean>,
     ): Pair<Composition, ExportOverlayCompositor?> {
         val captionOffsetUs = captionDocument?.globalOffsetUs ?: 0L
         val speechWindows = AudioDuckingEnvelope.mergeWindows(
@@ -245,7 +247,7 @@ class Media3VideoExporter(
         var hasAudioBearingVideoItem = false
         for (idx in resolvedVideoEntries.indices) {
             val (clip, file, clipDurMs) = resolvedVideoEntries[idx]
-            if (clip.isStillImage || clip.muted || !hasAudioTrack(file)) {
+            if (clip.isStillImage || clip.muted || !hasAudioTrack(file, hasAudioCache)) {
                 hasAudioLessVideoItem = true
             } else {
                 hasAudioBearingVideoItem = true
@@ -332,7 +334,7 @@ class Media3VideoExporter(
         // Unmuted PiP video overlay audio (positioned & clamped to totalVideoDurationMs)
         for (pipClip in project.overlayClips().filter { it.isVideo && !it.muted }) {
             val file = mediaStorage.resolve(pipClip.mediaUri) ?: continue
-            if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file)) continue
+            if (!file.exists() || file.length() <= 0L || !hasAudioTrack(file, hasAudioCache)) continue
             val startMs = pipClip.startTimeMs.coerceAtLeast(0L)
             if (startMs >= totalVideoDurationMs) continue
             val maxAllowedDurMs = (totalVideoDurationMs - startMs).coerceAtLeast(0L)
@@ -846,11 +848,15 @@ class Media3VideoExporter(
         }
     }
 
-    private fun hasAudioTrack(file: File): Boolean {
+    private fun hasAudioTrack(file: File, cache: MutableMap<String, Boolean>): Boolean {
+        val key = file.absolutePath
+        cache[key]?.let { return it }
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(file.absolutePath)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            retriever.setDataSource(key)
+            val hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            cache[key] = hasAudio
+            hasAudio
         } catch (ignored: Exception) {
             false
         } finally {
@@ -906,6 +912,7 @@ class Media3VideoExporter(
     private fun probeFirstVideoDimensions(
         project: Project,
         mediaStorage: ProjectMediaStorage,
+        hasAudioCache: MutableMap<String, Boolean>,
     ): Pair<Int?, Int?> {
         val first = project.videoClips().firstOrNull() ?: return null to null
         val userRot = ((first.rotationDegrees % 360) + 360) % 360
@@ -940,7 +947,9 @@ class Media3VideoExporter(
         if (!file.exists()) return null to null
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(file.absolutePath)
+            val path = file.absolutePath
+            retriever.setDataSource(path)
+            hasAudioCache[path] = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
             val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
             val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
             val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0

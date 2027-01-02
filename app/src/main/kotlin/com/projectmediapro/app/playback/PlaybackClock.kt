@@ -63,11 +63,17 @@ class PlaybackClock(val segments: List<PlaybackVideoSegment>) {
     fun activeAt(timelineMs: Long): Entry? {
         if (entries.isEmpty()) return null
         val target = timelineMs.coerceAtLeast(0L)
-        for (entry in entries) {
-            if (entry.timelineDurationMs <= 0L) continue
-            if (target < entry.timelineEndMs) return entry
+        var lo = 0
+        var hi = entries.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (target < entries[mid].timelineEndMs) {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
         }
-        return entries.last()
+        return if (lo < entries.size) entries[lo] else entries.last()
     }
 
 

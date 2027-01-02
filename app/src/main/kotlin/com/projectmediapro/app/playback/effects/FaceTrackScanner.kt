@@ -1,7 +1,12 @@
 package com.projectmediapro.app.playback.effects
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PointF
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.media.FaceDetector
 import android.media.MediaMetadataRetriever
 import android.os.Build
@@ -66,77 +71,109 @@ object FaceTrackScanner {
 
             val facesBuf = arrayOfNulls<FaceDetector.Face>(MAX_FACES_PER_FRAME)
             val midpoint = PointF()
+            val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
+            }
+            val dstRect = Rect()
+            var scratchRgb565: Bitmap? = null
+            var scratchCanvas: Canvas? = null
             var detector: FaceDetector? = null
             var detectorW = 0
             var detectorH = 0
 
-            for (i in 0 until stepCount) {
-                coroutineContext.ensureActive()
-                val localTimelineMs = if (i == stepCount - 1) effectiveDurMs else (i.toLong() * stepMs).coerceAtMost(effectiveDurMs)
-                val sourceOffsetMs = if (clip.speedRamp != SpeedRampPreset.NONE) {
-                    SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
-                        timelineOffsetMs = localTimelineMs,
-                        sourceSpanMs = sourceSpanMs,
-                        baseSpeed = baseSpeed,
-                        preset = clip.speedRamp,
-                    )
-                } else {
-                    (localTimelineMs.toDouble() * baseSpeed.toDouble()).toLong()
-                }
-                val sourceMs = (trimStartMs + sourceOffsetMs).coerceIn(trimStartMs, trimEndMs.coerceAtLeast(trimStartMs))
-
-                val decoded = extractScaledFrame(retriever, sourceMs * 1_000L, targetW, targetH) ?: continue
-                var rgb565: Bitmap? = null
-                try {
-                    rgb565 = toEvenWidthRgb565(decoded) ?: continue
-                    val w = rgb565.width
-                    val h = rgb565.height
-                    if (w < 2 || h < 2) continue
-                    if (detector == null || detectorW != w || detectorH != h) {
-                        detector = FaceDetector(w, h, MAX_FACES_PER_FRAME)
-                        detectorW = w
-                        detectorH = h
+            try {
+                for (i in 0 until stepCount) {
+                    coroutineContext.ensureActive()
+                    val localTimelineMs = if (i == stepCount - 1) effectiveDurMs else (i.toLong() * stepMs).coerceAtMost(effectiveDurMs)
+                    val sourceOffsetMs = if (clip.speedRamp != SpeedRampPreset.NONE) {
+                        SpeedRampEvaluator.timelineOffsetToSourceOffsetMs(
+                            timelineOffsetMs = localTimelineMs,
+                            sourceSpanMs = sourceSpanMs,
+                            baseSpeed = baseSpeed,
+                            preset = clip.speedRamp,
+                        )
+                    } else {
+                        (localTimelineMs.toDouble() * baseSpeed.toDouble()).toLong()
                     }
-                    facesBuf.fill(null)
-                    val found = detector.findFaces(rgb565, facesBuf)
-                    var bestFace: FaceDetector.Face? = null
-                    var bestScore = -1f
-                    for (fIdx in 0 until found.coerceAtMost(MAX_FACES_PER_FRAME)) {
-                        val candidate = facesBuf[fIdx] ?: continue
-                        val conf = candidate.confidence()
-                        if (conf < MIN_FACE_CONFIDENCE) continue
-                        val score = conf * candidate.eyesDistance().coerceAtLeast(1f)
-                        if (score > bestScore) {
-                            bestScore = score
-                            bestFace = candidate
+                    val sourceMs = (trimStartMs + sourceOffsetMs).coerceIn(trimStartMs, trimEndMs.coerceAtLeast(trimStartMs))
+
+                    val decoded = extractScaledFrame(retriever, sourceMs * 1_000L, targetW, targetH) ?: continue
+                    var softwareCopy: Bitmap? = null
+                    try {
+                        val src = if (decoded.config == Bitmap.Config.HARDWARE) {
+                            decoded.copy(Bitmap.Config.RGB_565, false)?.also { softwareCopy = it } ?: continue
+                        } else {
+                            decoded
+                        }
+                        val evenW = (src.width and 1.inv()).coerceAtLeast(2)
+                        val h = src.height.coerceAtLeast(2)
+                        val rgb565 = if (src.config == Bitmap.Config.RGB_565 && src.width == evenW) {
+                            src
+                        } else {
+                            var reuse = scratchRgb565
+                            if (reuse == null || reuse.isRecycled || reuse.width != evenW || reuse.height != h) {
+                                if (reuse != null && !reuse.isRecycled) reuse.recycle()
+                                reuse = Bitmap.createBitmap(evenW, h, Bitmap.Config.RGB_565)
+                                scratchRgb565 = reuse
+                                scratchCanvas = Canvas(reuse)
+                            }
+                            dstRect.set(0, 0, evenW, h)
+                            scratchCanvas?.drawBitmap(src, null, dstRect, drawPaint)
+                            reuse
+                        }
+                        val w = rgb565.width
+                        val rh = rgb565.height
+                        if (w < 2 || rh < 2) continue
+                        if (detector == null || detectorW != w || detectorH != rh) {
+                            detector = FaceDetector(w, rh, MAX_FACES_PER_FRAME)
+                            detectorW = w
+                            detectorH = rh
+                        }
+                        facesBuf.fill(null)
+                        val found = detector.findFaces(rgb565, facesBuf)
+                        var bestFace: FaceDetector.Face? = null
+                        var bestScore = -1f
+                        for (fIdx in 0 until found.coerceAtMost(MAX_FACES_PER_FRAME)) {
+                            val candidate = facesBuf[fIdx] ?: continue
+                            val conf = candidate.confidence()
+                            if (conf < MIN_FACE_CONFIDENCE) continue
+                            val score = conf * candidate.eyesDistance().coerceAtLeast(1f)
+                            if (score > bestScore) {
+                                bestScore = score
+                                bestFace = candidate
+                            }
+                        }
+                        if (bestFace != null) {
+                            bestFace.getMidPoint(midpoint)
+                            val eyeDist = bestFace.eyesDistance().coerceAtLeast(4f)
+                            // Eye midpoint sits slightly above face center; shift +0.18 * eyeDist down.
+                            val cx = (midpoint.x / w.toFloat()).coerceIn(0f, 1f)
+                            val cy = ((midpoint.y + eyeDist * 0.18f) / rh.toFloat()).coerceIn(0f, 1f)
+                            val rx = ((eyeDist * 1.15f) / w.toFloat()).coerceIn(FaceTrackSample.MIN_RADIUS, FaceTrackSample.MAX_RADIUS)
+                            val ry = ((eyeDist * 1.45f) / rh.toFloat()).coerceIn(FaceTrackSample.MIN_RADIUS, FaceTrackSample.MAX_RADIUS)
+                            rawSamples.add(
+                                FaceTrackSample(
+                                    timeMs = localTimelineMs,
+                                    centerX = cx,
+                                    centerY = cy,
+                                    radiusX = rx,
+                                    radiusY = ry,
+                                    confidence = bestFace.confidence().coerceIn(0f, 1f),
+                                ).sanitized(),
+                            )
+                        }
+                    } finally {
+                        if (softwareCopy != null && softwareCopy !== decoded && !softwareCopy.isRecycled) {
+                            softwareCopy.recycle()
+                        }
+                        if (!decoded.isRecycled) {
+                            decoded.recycle()
                         }
                     }
-                    if (bestFace != null) {
-                        bestFace.getMidPoint(midpoint)
-                        val eyeDist = bestFace.eyesDistance().coerceAtLeast(4f)
-                        // Eye midpoint sits slightly above face center; shift +0.18 * eyeDist down.
-                        val cx = (midpoint.x / w.toFloat()).coerceIn(0f, 1f)
-                        val cy = ((midpoint.y + eyeDist * 0.18f) / h.toFloat()).coerceIn(0f, 1f)
-                        val rx = ((eyeDist * 1.15f) / w.toFloat()).coerceIn(FaceTrackSample.MIN_RADIUS, FaceTrackSample.MAX_RADIUS)
-                        val ry = ((eyeDist * 1.45f) / h.toFloat()).coerceIn(FaceTrackSample.MIN_RADIUS, FaceTrackSample.MAX_RADIUS)
-                        rawSamples.add(
-                            FaceTrackSample(
-                                timeMs = localTimelineMs,
-                                centerX = cx,
-                                centerY = cy,
-                                radiusX = rx,
-                                radiusY = ry,
-                                confidence = bestFace.confidence().coerceIn(0f, 1f),
-                            ).sanitized(),
-                        )
-                    }
-                } finally {
-                    if (rgb565 != null && rgb565 !== decoded && !rgb565.isRecycled) {
-                        rgb565.recycle()
-                    }
-                    if (!decoded.isRecycled) {
-                        decoded.recycle()
-                    }
+                }
+            } finally {
+                if (scratchRgb565 != null && !scratchRgb565.isRecycled) {
+                    scratchRgb565.recycle()
                 }
             }
         } catch (e: CancellationException) {
@@ -191,20 +228,4 @@ object FaceTrackScanner {
         null
     }
 
-    private fun toEvenWidthRgb565(src: Bitmap): Bitmap? {
-        val evenW = (src.width and 1.inv()).coerceAtLeast(2)
-        val h = src.height.coerceAtLeast(2)
-        if (src.config == Bitmap.Config.RGB_565 && src.width == evenW) {
-            return src
-        }
-        val resized = if (src.width != evenW) {
-            Bitmap.createScaledBitmap(src, evenW, h, true)
-        } else {
-            src
-        }
-        if (resized.config == Bitmap.Config.RGB_565) return resized
-        val converted = resized.copy(Bitmap.Config.RGB_565, false)
-        if (resized !== src && !resized.isRecycled) resized.recycle()
-        return converted
-    }
 }

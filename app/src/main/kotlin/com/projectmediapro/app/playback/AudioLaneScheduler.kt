@@ -129,10 +129,17 @@ class LaneClock(val slots: List<LaneSlot>) {
     fun slotAtTimeline(timelineMs: Long): SlotEntry? {
         if (entries.isEmpty()) return null
         val target = timelineMs.coerceAtLeast(0L)
-        for (entry in entries) {
-            if (target < entry.timelineEndMs) return entry
+        var lo = 0
+        var hi = entries.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (target < entries[mid].timelineEndMs) {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
         }
-        return entries.last()
+        return if (lo < entries.size) entries[lo] else entries.last()
     }
 
 
@@ -147,13 +154,19 @@ class LaneClock(val slots: List<LaneSlot>) {
     fun playerToTimeline(playerPositionMs: Long): Long {
         if (entries.isEmpty()) return 0L
         val target = playerPositionMs.coerceIn(0L, totalPlayerMs)
-        for (entry in entries) {
-            if (target < entry.playerEndMs || entry.index == entries.lastIndex) {
-                val offset = (target - entry.playerStartMs).coerceIn(0L, entry.slot.playerDurationMs)
-                return entry.timelineStartMs + playerToSlotOffset(entry.slot, offset)
+        var lo = 0
+        var hi = entries.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (target < entries[mid].playerEndMs) {
+                hi = mid
+            } else {
+                lo = mid + 1
             }
         }
-        return totalTimelineMs
+        val entry = if (lo < entries.size) entries[lo] else entries.last()
+        val offset = (target - entry.playerStartMs).coerceIn(0L, entry.slot.playerDurationMs)
+        return entry.timelineStartMs + playerToSlotOffset(entry.slot, offset)
     }
 
 

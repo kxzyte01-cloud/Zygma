@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -194,10 +195,12 @@ internal object EditorThumbnailCache {
 
     private val cache = object : LruCache<String, ImageBitmap>(MAX_ENTRIES) {}
 
+    fun peek(cacheKey: String): ImageBitmap? = synchronized(cache) {
+        cache.get(cacheKey)
+    }
+
     suspend fun getOrRender(spec: ThumbnailCardSpec): ImageBitmap {
-        val cached = synchronized(cache) {
-            cache.get(spec.cacheKey)
-        }
+        val cached = peek(spec.cacheKey)
         if (cached != null) return cached
         val rendered = withContext(Dispatchers.Default) {
             renderThumbnailBitmap(spec).asImageBitmap()
@@ -290,9 +293,14 @@ internal fun EditorThumbnailCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val thumbBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = spec.cacheKey) {
-        value = EditorThumbnailCache.getOrRender(spec)
+    val cachedBitmap = remember(spec.cacheKey) { EditorThumbnailCache.peek(spec.cacheKey) }
+    val renderedBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = spec.cacheKey) {
+        if (cachedBitmap == null) {
+            value = null
+            value = EditorThumbnailCache.getOrRender(spec)
+        }
     }
+    val thumbBitmap = cachedBitmap ?: renderedBitmap
 
     Surface(
         shape = RoundedCornerShape(10.dp),
