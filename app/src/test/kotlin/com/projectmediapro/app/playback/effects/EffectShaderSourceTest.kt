@@ -196,8 +196,8 @@ class EffectShaderSourceTest {
             "MorphCut",
         )
         val src = MorphCutGlEffect.FRAGMENT_SHADER
-        assertTrue("must use 8-direction coarse search", src.contains("for (int i = 0; i < 8; i++)"))
-        assertTrue("must use 4-direction fine search", src.contains("for (int j = 0; j < 4; j++)"))
+        assertTrue("must use 8-direction coarse search", src.split("tryCoarse(uv,").size - 1 == 8)
+        assertTrue("must use 4-direction fine search", src.split("tryFine(uv,").size - 1 == 4)
         assertTrue("must use highp UV precision when supported", src.contains("GL_FRAGMENT_PRECISION_HIGH"))
         assertTrue("must refine sub-pixel flow via damped Lucas-Kanade", src.contains("lkDelta"))
         assertTrue("must support boundary exposure normalization", src.contains("uExposureMatch"))
