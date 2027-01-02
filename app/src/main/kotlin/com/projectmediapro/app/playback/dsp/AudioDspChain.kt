@@ -208,14 +208,29 @@ class AudioDspChain(
     initialConfig: AudioDspConfig,
 ) {
     private var config = initialConfig
-    private var cachedSweep: DspMuffledSweep? = initialConfig.activeSweep
-    private val eqStages: List<Biquad> = buildEqStages(
+    private var cachedSweep: DspMuffledSweep? = null
+    private var cachedVolume: Float = 1f
+    private var cachedBoost: Float = 1f
+    private var cachedDuckTarget: Float = 1f
+    private var cachedCompStrength: Float = 0f
+    private var cachedCompThresholdDb: Float = -12f
+    private var cachedCompSlope: Float = 0f
+    private var cachedCompMakeupDb: Float = 0f
+    private var cachedStereoWidth: Float = 1f
+    private var cachedHasStereoWidener: Boolean = false
+    private var cachedFadeInMs: Long = 0L
+    private var cachedFadeOutMs: Long = 0L
+    private var cachedClipDurationMs: Long = 0L
+    private var cachedSweepStartMs: Long = 0L
+    private var cachedSweepEndMs: Long = 0L
+    private var cachedSweepRampMs: Float = 0f
+    private val eqStages: Array<Biquad> = buildEqStages(
         sampleRate = sampleRate,
         channels = channelCount,
         preset = initialConfig.eqPreset,
         graphicEqBandsDb = initialConfig.safeEqBandsDb,
-    )
-    private val sweepStages: List<Biquad> = List(Biquad.BUTTERWORTH_Q4.size) { stage ->
+    ).toTypedArray()
+    private val sweepStages: Array<Biquad> = Array(Biquad.BUTTERWORTH_Q4.size) { stage ->
         Biquad(
             Biquad.lowPass(sampleRate, DspMuffledSweep.OPEN_CUTOFF_HZ, Biquad.BUTTERWORTH_Q4[stage]),
             channelCount,
@@ -280,15 +295,56 @@ class AudioDspChain(
             config.structuralKey() == candidate.structuralKey()
 
 
+    init {
+        applyConfigCache(initialConfig)
+    }
+
+    private fun applyConfigCache(candidate: AudioDspConfig) {
+        config = candidate
+        val sweep = candidate.activeSweep
+        cachedSweep = sweep
+        cachedVolume = if (candidate.muted) 0f else PlaybackSanitize.volume(candidate.volume)
+        cachedBoost = PlaybackSanitize.boost(candidate.boost)
+        cachedDuckTarget = candidate.duckTargetGain.coerceIn(0f, 1f)
+        val comp = candidate.safeCompressorStrength
+        cachedCompStrength = comp
+        if (comp > 0.001f) {
+            val thresholdDb = -12f - 16f * comp
+            val ratio = 1f + 5f * comp
+            cachedCompThresholdDb = thresholdDb
+            cachedCompSlope = 1f - 1f / ratio
+            cachedCompMakeupDb = (-thresholdDb - 12f) * 0.25f * comp
+        } else {
+            cachedCompThresholdDb = -12f
+            cachedCompSlope = 0f
+            cachedCompMakeupDb = 0f
+        }
+        val width = candidate.safeStereoWidth
+        cachedStereoWidth = width
+        cachedHasStereoWidener = channelCount >= 2 && abs(width - 1f) > 0.01f
+        cachedFadeInMs = candidate.fadeInMs.coerceAtLeast(0L)
+        cachedFadeOutMs = candidate.fadeOutMs.coerceAtLeast(0L)
+        cachedClipDurationMs = candidate.clipDurationMs
+        if (sweep != null) {
+            val (s, e) = sweep.windowFor(candidate.clipDurationMs)
+            cachedSweepStartMs = s
+            cachedSweepEndMs = e
+            cachedSweepRampMs = if (e > s) min(DspMuffledSweep.RAMP_MS.toFloat(), (e - s) / 2f) else 0f
+        } else {
+            cachedSweepStartMs = 0L
+            cachedSweepEndMs = 0L
+            cachedSweepRampMs = 0f
+        }
+    }
+
     /** Cheap per-buffer gain refresh; never rebuilds filters. */
     fun updateGains(candidate: AudioDspConfig) {
-        config = candidate
-        cachedSweep = candidate.activeSweep
+        applyConfigCache(candidate)
     }
 
 
     fun reset() {
-        for (stage in eqStages) stage.reset()
+        for (i in eqStages.indices) eqStages[i].reset()
         for (stage in sweepStages.indices) {
             sweepStages[stage].retune(
                 Biquad.lowPass(sampleRate, DspMuffledSweep.OPEN_CUTOFF_HZ, Biquad.BUTTERWORTH_Q4[stage]),
@@ -340,9 +396,10 @@ class AudioDspChain(
         val midTimeMs = ((startFrameIndex + frameCount / 2).toDouble() / framesPerTimelineMs).toLong()
         val effectiveSemi = if (activePitch != null) config.effectivePitchAtMs(midTimeMs) else 0f
         val runPitch = activePitch != null && config.needsPitchShifter
+        val invFramesPerMs = 1.0 / framesPerTimelineMs
         if (!runDenoise && !runPitch) {
             for (f in 0 until frameCount) {
-                val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
+                val timeMs = ((startFrameIndex + f).toDouble() * invFramesPerMs).toLong()
                 processFrame(input, output, timeMs)
             }
             return
@@ -353,7 +410,7 @@ class AudioDspChain(
         }
         val buf = nativeScratch
         for (i in 0 until totalSamples) {
-            buf[i] = input.short.toFloat() / 32768f
+            buf[i] = input.short.toFloat() * INV_32768
         }
         if (runDenoise) {
             val handledByNeural = activeNeuralDenoiser?.processInterleaved(buf, frameCount, denoiseStrength) == true
@@ -366,7 +423,7 @@ class AudioDspChain(
             activePitch?.processInterleaved(buf, frameCount, effectiveSemi, useFormant)
         }
         for (f in 0 until frameCount) {
-            val timeMs = ((startFrameIndex + f).toDouble() / framesPerTimelineMs).toLong()
+            val timeMs = ((startFrameIndex + f).toDouble() * invFramesPerMs).toLong()
             processFrameFromFloat(buf, f * channelCount, output, timeMs)
         }
     }
@@ -375,7 +432,7 @@ class AudioDspChain(
     fun processFrame(input: ByteBuffer, output: ByteBuffer, timeMs: Long) {
         val dry = frameScratch
         for (ch in 0 until channelCount) {
-            dry[ch] = input.short.toFloat() / 32768f
+            dry[ch] = input.short.toFloat() * INV_32768
         }
         processDryFrame(output, timeMs)
     }
@@ -391,24 +448,24 @@ class AudioDspChain(
 
 
     private fun processDryFrame(output: ByteBuffer, timeMs: Long) {
-        val volume = if (config.muted) 0f else PlaybackSanitize.volume(config.volume)
-        val boost = PlaybackSanitize.boost(config.boost)
+        val volume = cachedVolume
+        val boost = cachedBoost
         val fade = fadeGainAt(timeMs)
         val sweep = cachedSweep
-        val wet = if (sweep != null) sweepEnvelopeAt(sweep, timeMs) else 0f
+        val wet = if (sweep != null) sweepEnvelopeAtCached(timeMs) else 0f
         if (sweep != null) maybeRetuneSweep(sweep, wet)
-        val duckTarget = config.duckTargetGain.coerceIn(0f, 1f)
-        val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
-        val compStrength = config.safeCompressorStrength
-        val width = config.safeStereoWidth
+        val duckTarget = cachedDuckTarget
+        val compStrength = cachedCompStrength
 
         var framePeak = 0f
         var frameSumSq = 0f
         val dry = frameScratch
+        val eqArr = eqStages
+        val eqCount = eqArr.size
         for (ch in 0 until channelCount) {
             val raw = dry[ch]
             var x = if (raw.isFinite()) raw else 0f
-            for (stage in eqStages) x = stage.process(x, ch)
+            for (s in 0 until eqCount) x = eqArr[s].process(x, ch)
             dry[ch] = x
             val a = abs(x)
             if (a > framePeak) framePeak = a
@@ -419,16 +476,13 @@ class AudioDspChain(
         val compGain = if (compStrength > 0.001f) {
             val envCoeff = if (framePeak > compEnv) compAttackCoeff else compReleaseCoeff
             compEnv = envCoeff * compEnv + (1f - envCoeff) * framePeak
-            val thresholdDb = -12f - 16f * compStrength
-            val ratio = 1f + 5f * compStrength
             val envDb = 20f * log10(max(compEnv, 1e-6f))
-            val reductionDb = if (envDb > thresholdDb) {
-                (envDb - thresholdDb) * (1f - 1f / ratio)
+            val reductionDb = if (envDb > cachedCompThresholdDb) {
+                (envDb - cachedCompThresholdDb) * cachedCompSlope
             } else {
                 0f
             }
-            val makeupDb = (-thresholdDb - 12f) * 0.25f * compStrength
-            10f.pow((makeupDb - reductionDb) / 20f)
+            10f.pow((cachedCompMakeupDb - reductionDb) / 20f)
         } else {
             1f
         }
@@ -454,30 +508,41 @@ class AudioDspChain(
         }
 
         // Mid/Side stereo widener (graceful no-op on mono clips).
-        if (channelCount >= 2 && abs(width - 1f) > 0.01f) {
+        if (cachedHasStereoWidener) {
             val mid = 0.5f * (dry[0] + dry[1])
-            val side = 0.5f * (dry[0] - dry[1]) * width
+            val side = 0.5f * (dry[0] - dry[1]) * cachedStereoWidth
             dry[0] = mid + side
             dry[1] = mid - side
         }
 
-        gateEnv = if (framePeak > gateEnv) {
-            gateAttackCoeff * gateEnv + (1f - gateAttackCoeff) * framePeak
+        if (config.noiseGateEnabled || gateGain < 0.9999f) {
+            gateEnv = if (framePeak > gateEnv) {
+                gateAttackCoeff * gateEnv + (1f - gateAttackCoeff) * framePeak
+            } else {
+                gateReleaseCoeff * gateEnv + (1f - gateReleaseCoeff) * framePeak
+            }
+            if (gateEnv > gateThreshold) gateHoldSamples = gateHoldCount
+            else if (gateHoldSamples > 0) gateHoldSamples--
+            val gateTarget = if (!config.noiseGateEnabled || gateHoldSamples > 0) 1f else 0f
+            gateGain = gateGainCoeff * gateGain + (1f - gateGainCoeff) * gateTarget
         } else {
-            gateReleaseCoeff * gateEnv + (1f - gateReleaseCoeff) * framePeak
+            gateGain = 1f
         }
-        if (gateEnv > gateThreshold) gateHoldSamples = gateHoldCount
-        else if (gateHoldSamples > 0) gateHoldSamples--
-        val gateTarget = if (!config.noiseGateEnabled || gateHoldSamples > 0) 1f else 0f
-        gateGain = gateGainCoeff * gateGain + (1f - gateGainCoeff) * gateTarget
-        duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
+        if (abs(duckTarget - duckGain) > 1e-6f) {
+            val duckCoeff = if (duckTarget < duckGain) duckAttackCoeff else duckReleaseCoeff
+            duckGain = duckCoeff * duckGain + (1f - duckCoeff) * duckTarget
+        } else {
+            duckGain = duckTarget
+        }
 
         val postGain = volume * boost * compGain * activeNormGain * fade * gateGain * duckGain
+        val sweepArr = sweepStages
+        val sweepCount = sweepArr.size
         for (ch in 0 until channelCount) {
             var x = dry[ch]
             if (sweep != null) {
                 var wetSample = x
-                for (stage in sweepStages) wetSample = stage.process(wetSample, ch)
+                for (s in 0 until sweepCount) wetSample = sweepArr[s].process(wetSample, ch)
                 x = x * (1f - wet) + wetSample * wet
             }
             val y = SoftKneeLimiter.process(x * postGain)
@@ -526,10 +591,11 @@ class AudioDspChain(
 
 
     private fun fadeGainAt(timeMs: Long): Float {
-        val dur = config.clipDurationMs
+        val fadeIn = cachedFadeInMs
+        val fadeOut = cachedFadeOutMs
+        if (fadeIn <= 0L && fadeOut <= 0L) return 1f
+        val dur = cachedClipDurationMs
         var gain = 1f
-        val fadeIn = config.fadeInMs.coerceAtLeast(0L)
-        val fadeOut = config.fadeOutMs.coerceAtLeast(0L)
         if (fadeIn > 0L) gain *= smoothstep(0f, fadeIn.toFloat(), timeMs.toFloat())
         if (fadeOut > 0L && dur > 0L) {
             gain *= 1f - smoothstep((dur - fadeOut).toFloat(), dur.toFloat(), timeMs.toFloat())
@@ -538,10 +604,11 @@ class AudioDspChain(
     }
 
 
-    private fun sweepEnvelopeAt(sweep: DspMuffledSweep, timeMs: Long): Float {
-        val (start, end) = sweep.windowFor(config.clipDurationMs)
+    private fun sweepEnvelopeAtCached(timeMs: Long): Float {
+        val start = cachedSweepStartMs
+        val end = cachedSweepEndMs
         if (end <= start) return 0f
-        val ramp = min(DspMuffledSweep.RAMP_MS.toFloat(), (end - start) / 2f)
+        val ramp = cachedSweepRampMs
         val t = timeMs.toFloat()
         val rise = smoothstep(start.toFloat(), start + ramp, t)
         val fall = 1f - smoothstep(end - ramp, end.toFloat(), t)
@@ -557,6 +624,7 @@ class AudioDspChain(
 
 
     companion object {
+        private const val INV_32768: Float = 1f / 32768f
         private const val GRAPHIC_EQ_Q: Float = 1.414f
         private const val NORM_TARGET_RMS: Float = 0.20f // ~ -14 dBFS / -14 LUFS equivalent
         private const val NORM_SILENCE_FLOOR: Float = 0.005623f // -45 dBFS

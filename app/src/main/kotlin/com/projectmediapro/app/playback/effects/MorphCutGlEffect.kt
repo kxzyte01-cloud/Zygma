@@ -687,23 +687,28 @@ class MorphCutGlEffect(
                 "  return dot(c, vec3(0.299, 0.587, 0.114));\n" +
                 "}\n" +
                 "\n" +
-                "vec2 searchDir(int idx) {\n" +
-                "  if (idx == 0) return vec2(1.0, 0.0);\n" +
-                "  if (idx == 1) return vec2(-1.0, 0.0);\n" +
-                "  if (idx == 2) return vec2(0.0, 1.0);\n" +
-                "  if (idx == 3) return vec2(0.0, -1.0);\n" +
-                "  if (idx == 4) return vec2(0.7071, 0.7071);\n" +
-                "  if (idx == 5) return vec2(-0.7071, 0.7071);\n" +
-                "  if (idx == 6) return vec2(0.7071, -0.7071);\n" +
-                "  return vec2(-0.7071, -0.7071);\n" +
-                "}\n" +
-                "\n" +
-                "float matchCost(vec2 uv, vec2 v, float a, vec2 halfTexel, vec2 maxUv, vec2 invTexel) {\n" +
+                "float matchCostFixed(vec2 uv, vec2 v, float a, vec2 halfTexel, vec2 maxUv, float penalty) {\n" +
                 "  vec2 uvP = clamp(uv - v * a, halfTexel, maxUv);\n" +
                 "  vec2 uvC = clamp(uv + v * (1.0 - a), halfTexel, maxUv);\n" +
                 "  float lp = luma(texture2D(uPrevTex, uvP).rgb);\n" +
                 "  float lc = luma(texture2D(uCurrTex, uvC).rgb);\n" +
-                "  return abs(lp - lc) + 0.0012 * length(v * invTexel);\n" +
+                "  return abs(lp - lc) + penalty;\n" +
+                "}\n" +
+                "\n" +
+                "void tryCoarse(vec2 uv, vec2 cand, float a, vec2 halfTexel, vec2 maxUv, inout float bestCost, inout vec2 bestFlow) {\n" +
+                "  float c = matchCostFixed(uv, cand, a, halfTexel, maxUv, 0.0144);\n" +
+                "  if (c < bestCost) {\n" +
+                "    bestCost = c;\n" +
+                "    bestFlow = cand;\n" +
+                "  }\n" +
+                "}\n" +
+                "\n" +
+                "void tryFine(vec2 uv, vec2 cand, float a, vec2 halfTexel, vec2 maxUv, vec2 invTexel, inout float bestCost, inout vec2 bestFlow) {\n" +
+                "  float c = matchCostFixed(uv, cand, a, halfTexel, maxUv, 0.0012 * length(cand * invTexel));\n" +
+                "  if (c < bestCost) {\n" +
+                "    bestCost = c;\n" +
+                "    bestFlow = cand;\n" +
+                "  }\n" +
                 "}\n" +
                 "\n" +
                 "void main() {\n" +
@@ -717,26 +722,29 @@ class MorphCutGlEffect(
                 "  vec2 uv = clamp(vTexCoord, halfTexel, maxUv);\n" +
                 "  vec4 basePrev = texture2D(uPrevTex, uv);\n" +
                 "  vec4 baseCurr = texture2D(uCurrTex, uv);\n" +
+                "  float baseLumaP = luma(basePrev.rgb);\n" +
+                "  float baseLumaC = luma(baseCurr.rgb);\n" +
                 "  vec2 bestFlow = vec2(0.0);\n" +
-                "  float bestCost = abs(luma(basePrev.rgb) - luma(baseCurr.rgb));\n" +
-                "  vec2 coarseStride = safeTexel * 12.0;\n" +
-                "  for (int i = 0; i < 8; i++) {\n" +
-                "    vec2 cand = searchDir(i) * coarseStride;\n" +
-                "    float c = matchCost(uv, cand, a, halfTexel, maxUv, invTexel);\n" +
-                "    if (c < bestCost) {\n" +
-                "      bestCost = c;\n" +
-                "      bestFlow = cand;\n" +
-                "    }\n" +
+                "  float bestCost = abs(baseLumaP - baseLumaC);\n" +
+                "  if (bestCost > 0.0144) {\n" +
+                "    vec2 cs = safeTexel * 12.0;\n" +
+                "    vec2 cd = cs * 0.7071;\n" +
+                "    tryCoarse(uv, vec2(cs.x, 0.0), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(-cs.x, 0.0), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(0.0, cs.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(0.0, -cs.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(cd.x, cd.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(-cd.x, cd.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(cd.x, -cd.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
+                "    tryCoarse(uv, vec2(-cd.x, -cd.y), a, halfTexel, maxUv, bestCost, bestFlow);\n" +
                 "  }\n" +
                 "  vec2 coarseFlow = bestFlow;\n" +
-                "  vec2 fineStride = safeTexel * 3.5;\n" +
-                "  for (int j = 0; j < 4; j++) {\n" +
-                "    vec2 cand = coarseFlow + searchDir(j) * fineStride;\n" +
-                "    float c = matchCost(uv, cand, a, halfTexel, maxUv, invTexel);\n" +
-                "    if (c < bestCost) {\n" +
-                "      bestCost = c;\n" +
-                "      bestFlow = cand;\n" +
-                "    }\n" +
+                "  if (bestCost > 0.0042 || dot(coarseFlow, coarseFlow) > 0.0) {\n" +
+                "    vec2 fs = safeTexel * 3.5;\n" +
+                "    tryFine(uv, coarseFlow + vec2(fs.x, 0.0), a, halfTexel, maxUv, invTexel, bestCost, bestFlow);\n" +
+                "    tryFine(uv, coarseFlow + vec2(-fs.x, 0.0), a, halfTexel, maxUv, invTexel, bestCost, bestFlow);\n" +
+                "    tryFine(uv, coarseFlow + vec2(0.0, fs.y), a, halfTexel, maxUv, invTexel, bestCost, bestFlow);\n" +
+                "    tryFine(uv, coarseFlow + vec2(0.0, -fs.y), a, halfTexel, maxUv, invTexel, bestCost, bestFlow);\n" +
                 "  }\n" +
                 "  vec2 uvP0 = clamp(uv - bestFlow * a, halfTexel, maxUv);\n" +
                 "  vec2 uvC0 = clamp(uv + bestFlow * (1.0 - a), halfTexel, maxUv);\n" +
@@ -746,7 +754,9 @@ class MorphCutGlEffect(
                 "           - luma(texture2D(uCurrTex, clamp(uvC0 - dx, halfTexel, maxUv)).rgb);\n" +
                 "  float gy = luma(texture2D(uCurrTex, clamp(uvC0 + dy, halfTexel, maxUv)).rgb)\n" +
                 "           - luma(texture2D(uCurrTex, clamp(uvC0 - dy, halfTexel, maxUv)).rgb);\n" +
-                "  float it = luma(texture2D(uCurrTex, uvC0).rgb) - luma(texture2D(uPrevTex, uvP0).rgb);\n" +
+                "  float it = (dot(bestFlow, bestFlow) == 0.0)\n" +
+                "           ? (baseLumaC - baseLumaP)\n" +
+                "           : (luma(texture2D(uCurrTex, uvC0).rgb) - luma(texture2D(uPrevTex, uvP0).rgb));\n" +
                 "  float denom = gx * gx + gy * gy + 0.02;\n" +
                 "  vec2 lkDelta = clamp((-it / denom) * vec2(gx, gy), vec2(-1.5), vec2(1.5)) * safeTexel;\n" +
                 "  vec2 flow = bestFlow + lkDelta;\n" +

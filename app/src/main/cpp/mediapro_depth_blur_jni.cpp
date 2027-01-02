@@ -202,18 +202,31 @@ Java_com_projectmediapro_app_playback_effects_DepthBlurNativeBridge_nativeCreate
             api->ReleaseSessionOptions(opts);
             return 0L;
         }
-        status = api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_BASIC);
-        if (status != nullptr) {
-            releaseStatus(api, status);
-            api->ReleaseSessionOptions(opts);
-            return 0L;
-        }
-
         OrtSession *session = nullptr;
-        status = api->CreateSession(ortEnv, modelPath.c_str(), opts, &session);
+        status = api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
+        if (status == nullptr) {
+            status = api->CreateSession(ortEnv, modelPath.c_str(), opts, &session);
+        }
+        if (status != nullptr || session == nullptr) {
+            releaseStatus(api, status);
+            if (session != nullptr) {
+                api->ReleaseSession(session);
+                session = nullptr;
+            }
+            status = api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_BASIC);
+            if (status != nullptr) {
+                releaseStatus(api, status);
+                api->ReleaseSessionOptions(opts);
+                return 0L;
+            }
+            status = api->CreateSession(ortEnv, modelPath.c_str(), opts, &session);
+        }
         api->ReleaseSessionOptions(opts);
         if (status != nullptr || session == nullptr) {
             releaseStatus(api, status);
+            if (session != nullptr) {
+                api->ReleaseSession(session);
+            }
             return 0L;
         }
 

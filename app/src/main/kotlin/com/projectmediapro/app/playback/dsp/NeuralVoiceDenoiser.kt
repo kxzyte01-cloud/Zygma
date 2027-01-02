@@ -344,6 +344,7 @@ class NeuralVoiceDenoiser(
         private var dryScratch = FloatArray(0)
         private var outScratch = FloatArray(0)
         private var downScratch = FloatArray(0)
+        private var exactFeedScratch = FloatArray(0)
         private val wetFifo = FloatFifo(MAX_FIFO_SAMPLES)
 
         fun stageChannel(
@@ -371,7 +372,15 @@ class NeuralVoiceDenoiser(
 
             // 2. Run stateful streaming ONNX denoiser at modelRate.
             if (downCount > 0) {
-                val feed = if (downCount == downScratch.size) downScratch else downScratch.copyOf(downCount)
+                val feed = if (downCount == downScratch.size) {
+                    downScratch
+                } else {
+                    if (exactFeedScratch.size != downCount) {
+                        exactFeedScratch = FloatArray(downCount)
+                    }
+                    downScratch.copyInto(exactFeedScratch, 0, 0, downCount)
+                    exactFeedScratch
+                }
                 val enhanced = backend.run(feed, modelRate) ?: return false
                 for (i in enhanced.indices) {
                     val v = enhanced[i]

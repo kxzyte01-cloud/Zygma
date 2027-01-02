@@ -308,13 +308,25 @@ class LayerStyleGlEffect(
                 "uniform float uBevelStrength;\n" +
                 "uniform vec3 uBevelHighlightColor;\n" +
                 "uniform vec3 uBevelShadowColor;\n" +
-                "#define TAU 6.28318531\n" +
                 "float sampleAlpha(vec2 p) {\n" +
                 "  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 0.0;\n" +
                 "  return clamp(texture2D(uTexSampler, p).a, 0.0, 1.0);\n" +
                 "}\n" +
                 "vec4 over(vec4 top, vec4 bot) {\n" +
                 "  return top + bot * (1.0 - clamp(top.a, 0.0, 1.0));\n" +
+                "}\n" +
+                "float strokePair(vec2 uv, vec2 dir, vec2 sRad, float cur) {\n" +
+                "  vec2 fullOff = dir * sRad;\n" +
+                "  vec2 halfOff = fullOff * 0.5;\n" +
+                "  float a = max(sampleAlpha(uv + fullOff), sampleAlpha(uv - fullOff));\n" +
+                "  float b = max(sampleAlpha(uv + halfOff), sampleAlpha(uv - halfOff));\n" +
+                "  return max(cur, max(a, b));\n" +
+                "}\n" +
+                "float shadowPair(vec2 c, vec2 dir, vec2 shRad) {\n" +
+                "  vec2 fullOff = dir * shRad;\n" +
+                "  vec2 halfOff = fullOff * 0.5;\n" +
+                "  return (sampleAlpha(c + fullOff) + sampleAlpha(c - fullOff)) * 0.65 +\n" +
+                "         (sampleAlpha(c + halfOff) + sampleAlpha(c - halfOff)) * 0.85;\n" +
                 "}\n" +
                 "void main() {\n" +
                 "  vec2 uv = clamp(vTexCoord, 0.0, 1.0);\n" +
@@ -336,35 +348,41 @@ class LayerStyleGlEffect(
                 "    fgRgb = clamp(fgRgb, 0.0, srcA);\n" +
                 "  }\n" +
                 "  vec4 fgLayer = vec4(fgRgb, srcA);\n" +
+                "  if (srcA >= 0.999) {\n" +
+                "    gl_FragColor = clamp(fgLayer, 0.0, 1.0);\n" +
+                "    return;\n" +
+                "  }\n" +
                 "  vec4 strokeLayer = vec4(0.0);\n" +
                 "  if (uStrokeWidth > 0.01 && uStrokeOpacity > 0.001) {\n" +
                 "    float maxA = srcA;\n" +
                 "    vec2 sRad = uStrokeWidth * uTexelSize;\n" +
-                "    for (int i = 0; i < 12; i++) {\n" +
-                "      float a = TAU * (float(i) / 12.0);\n" +
-                "      vec2 d = vec2(cos(a), sin(a));\n" +
-                "      maxA = max(maxA, sampleAlpha(uv + d * sRad));\n" +
-                "      maxA = max(maxA, sampleAlpha(uv + d * sRad * 0.5));\n" +
-                "    }\n" +
+                "    maxA = strokePair(uv, vec2(1.0, 0.0), sRad, maxA);\n" +
+                "    maxA = strokePair(uv, vec2(0.866025, 0.5), sRad, maxA);\n" +
+                "    maxA = strokePair(uv, vec2(0.5, 0.866025), sRad, maxA);\n" +
+                "    maxA = strokePair(uv, vec2(0.0, 1.0), sRad, maxA);\n" +
+                "    maxA = strokePair(uv, vec2(-0.5, 0.866025), sRad, maxA);\n" +
+                "    maxA = strokePair(uv, vec2(-0.866025, 0.5), sRad, maxA);\n" +
                 "    float f = clamp(uStrokeFeather, 0.02, 1.0);\n" +
                 "    float strokeMask = smoothstep(0.5 - f * 0.45, 0.5 + f * 0.45, maxA) * clamp(uStrokeOpacity, 0.0, 1.0);\n" +
                 "    strokeLayer = vec4(uStrokeColor * strokeMask, strokeMask);\n" +
                 "  }\n" +
                 "  vec4 glowLayer = vec4(0.0);\n" +
                 "  if (uGlowRadius > 0.01 && uGlowIntensity > 0.001) {\n" +
-                "    float gSum = srcA * 0.5;\n" +
-                "    float wSum = 0.5;\n" +
                 "    vec2 gRad = uGlowRadius * uTexelSize;\n" +
-                "    for (int i = 0; i < 12; i++) {\n" +
-                "      float fi = float(i);\n" +
-                "      float rNorm = sqrt((fi + 0.5) / 12.0);\n" +
-                "      float ang = fi * 2.39996323;\n" +
-                "      vec2 off = vec2(cos(ang), sin(ang)) * rNorm * gRad;\n" +
-                "      float w = 1.0 - rNorm * 0.65;\n" +
-                "      gSum += sampleAlpha(uv + off) * w;\n" +
-                "      wSum += w;\n" +
-                "    }\n" +
-                "    float glowAvg = gSum / max(wSum, 0.0001);\n" +
+                "    float gSum = srcA * 0.5\n" +
+                "      + sampleAlpha(uv + vec2(0.204124, 0.0) * gRad) * 0.867319\n" +
+                "      + sampleAlpha(uv + vec2(-0.260699, 0.238822) * gRad) * 0.770190\n" +
+                "      + sampleAlpha(uv + vec2(0.039904, -0.454688) * gRad) * 0.703317\n" +
+                "      + sampleAlpha(uv + vec2(0.328595, 0.428593) * gRad) * 0.648960\n" +
+                "      + sampleAlpha(uv + vec2(-0.603011, -0.106664) * gRad) * 0.601958\n" +
+                "      + sampleAlpha(uv + vec2(0.571225, -0.363367) * gRad) * 0.559948\n" +
+                "      + sampleAlpha(uv + vec2(-0.191064, 0.710747) * gRad) * 0.521613\n" +
+                "      + sampleAlpha(uv + vec2(-0.364379, -0.701590) * gRad) * 0.486130\n" +
+                "      + sampleAlpha(uv + vec2(0.790557, 0.288710) * gRad) * 0.452943\n" +
+                "      + sampleAlpha(uv + vec2(-0.822442, 0.339492) * gRad) * 0.421658\n" +
+                "      + sampleAlpha(uv + vec2(0.396472, -0.847237) * gRad) * 0.391981\n" +
+                "      + sampleAlpha(uv + vec2(0.292982, 0.934074) * gRad) * 0.363686;\n" +
+                "    float glowAvg = gSum * 0.137180;\n" +
                 "    float glowMask = clamp(smoothstep(0.02, 0.92, glowAvg) * uGlowIntensity, 0.0, 1.0);\n" +
                 "    glowLayer = vec4(uGlowColor * glowMask, glowMask);\n" +
                 "  }\n" +
@@ -373,17 +391,13 @@ class LayerStyleGlEffect(
                 "    vec2 shCenter = uv - uShadowOffset * uTexelSize;\n" +
                 "    float shAvg = sampleAlpha(shCenter);\n" +
                 "    if (uShadowBlur > 0.5) {\n" +
-                "      float sSum = shAvg * 1.2;\n" +
-                "      float swSum = 1.2;\n" +
                 "      vec2 shRad = uShadowBlur * uTexelSize;\n" +
-                "      for (int i = 0; i < 8; i++) {\n" +
-                "        float a = TAU * (float(i) / 8.0);\n" +
-                "        vec2 d = vec2(cos(a), sin(a));\n" +
-                "        sSum += sampleAlpha(shCenter + d * shRad) * 0.65;\n" +
-                "        sSum += sampleAlpha(shCenter + d * shRad * 0.5) * 0.85;\n" +
-                "        swSum += 1.50;\n" +
-                "      }\n" +
-                "      shAvg = sSum / max(swSum, 0.0001);\n" +
+                "      float sSum = shAvg * 1.2\n" +
+                "        + shadowPair(shCenter, vec2(1.0, 0.0), shRad)\n" +
+                "        + shadowPair(shCenter, vec2(0.0, 1.0), shRad)\n" +
+                "        + shadowPair(shCenter, vec2(0.707107, 0.707107), shRad)\n" +
+                "        + shadowPair(shCenter, vec2(-0.707107, 0.707107), shRad);\n" +
+                "      shAvg = sSum * 0.075758;\n" +
                 "    }\n" +
                 "    float shMask = smoothstep(0.02, 0.95, shAvg) * clamp(uShadowOpacity, 0.0, 1.0);\n" +
                 "    shadowLayer = vec4(uShadowColor * shMask, shMask);\n" +

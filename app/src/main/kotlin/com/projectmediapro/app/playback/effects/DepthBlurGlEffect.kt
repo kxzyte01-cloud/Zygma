@@ -142,6 +142,10 @@ class DepthBlurGlEffect(
 
         private val savedFboBuf = IntArray(1)
         private val savedViewportBuf = IntArray(4)
+        private val savedPackBuf = IntArray(1)
+        private val savedTexBuf = IntArray(1)
+        private val savedUnpackBuf = IntArray(1)
+        private val texelSizeUniform = floatArrayOf(1f / 1080f, 1f / 1920f)
         private val readbackBuf: ByteBuffer = ByteBuffer
             .allocateDirect(DepthBlurMath.RGBA_BYTE_COUNT)
             .order(ByteOrder.nativeOrder())
@@ -155,8 +159,6 @@ class DepthBlurGlEffect(
         private var depthTexId: Int = 0
         private var fboReady: Boolean = false
         private var hasValidDepth: Boolean = false
-        private var texelW: Float = 1f / 1080f
-        private var texelH: Float = 1f / 1920f
 
         private val inferenceBusy = AtomicBoolean(false)
         private val depthGeneration = AtomicLong(0L)
@@ -248,8 +250,8 @@ class DepthBlurGlEffect(
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             val w = inputWidth.coerceAtLeast(1)
             val h = inputHeight.coerceAtLeast(1)
-            texelW = 1f / w.toFloat()
-            texelH = 1f / h.toFloat()
+            texelSizeUniform[0] = 1f / w.toFloat()
+            texelSizeUniform[1] = 1f / h.toFloat()
             return Size(w, h)
         }
 
@@ -305,7 +307,7 @@ class DepthBlurGlEffect(
                 compositeProgram.setFloatUniform("uParallaxStrength", p.parallaxStrength)
                 compositeProgram.setFloatUniform("uParallaxPhase", parallaxPhase)
                 compositeProgram.setFloatUniform("uInvertFocus", if (p.invertFocus) 1f else 0f)
-                compositeProgram.setFloatsUniform("uTexelSize", floatArrayOf(texelW, texelH))
+                compositeProgram.setFloatsUniform("uTexelSize", texelSizeUniform)
                 compositeProgram.bindAttributesAndUniforms()
                 GlUtil.clearFocusedBuffers()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
@@ -350,10 +352,9 @@ class DepthBlurGlEffect(
         }
 
         private fun readbackDownsample252(inputTexId: Int, destRgba: ByteArray) {
-            val savedPack = IntArray(1)
             GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, savedFboBuf, 0)
             GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, savedViewportBuf, 0)
-            GLES20.glGetIntegerv(GLES20.GL_PACK_ALIGNMENT, savedPack, 0)
+            GLES20.glGetIntegerv(GLES20.GL_PACK_ALIGNMENT, savedPackBuf, 0)
             try {
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, downsampleFboId)
                 GLES20.glViewport(0, 0, DepthBlurMath.INPUT_SIZE, DepthBlurMath.INPUT_SIZE)
@@ -376,7 +377,7 @@ class DepthBlurGlEffect(
                 readbackBuf.rewind()
                 readbackBuf.get(destRgba, 0, DepthBlurMath.RGBA_BYTE_COUNT)
             } finally {
-                GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, savedPack[0])
+                GLES20.glPixelStorei(GLES20.GL_PACK_ALIGNMENT, savedPackBuf[0])
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, savedFboBuf[0])
                 GLES20.glViewport(
                     savedViewportBuf[0],
@@ -388,10 +389,8 @@ class DepthBlurGlEffect(
         }
 
         private fun uploadDepthTexture(depthBytes: ByteArray) {
-            val savedTex = IntArray(1)
-            val savedUnpack = IntArray(1)
-            GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, savedTex, 0)
-            GLES20.glGetIntegerv(GLES20.GL_UNPACK_ALIGNMENT, savedUnpack, 0)
+            GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, savedTexBuf, 0)
+            GLES20.glGetIntegerv(GLES20.GL_UNPACK_ALIGNMENT, savedUnpackBuf, 0)
             try {
                 depthUploadBuf.clear()
                 depthUploadBuf.put(depthBytes, 0, DepthBlurMath.PIXEL_COUNT)
@@ -410,8 +409,8 @@ class DepthBlurGlEffect(
                     depthUploadBuf,
                 )
             } finally {
-                GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, savedUnpack[0])
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, savedTex[0])
+                GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, savedUnpackBuf[0])
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, savedTexBuf[0])
             }
         }
 
@@ -494,6 +493,14 @@ class DepthBlurGlEffect(
                 "  float shaped = (uInvertFocus > 0.5) ? (1.0 - raw) : raw;\n" +
                 "  return clamp(shaped * uBlurStrength, 0.0, 1.0);\n" +
                 "}\n" +
+                "void bokehTap(vec2 sampleUv, vec2 diskOff, vec2 radiusUv, inout vec4 acc, inout float weightSum) {\n" +
+                "  vec2 tapUv = clamp(sampleUv + diskOff * radiusUv, vec2(0.001), vec2(0.999));\n" +
+                "  float nDepth = texture2D(uDepthSampler, vec2(tapUv.x, 1.0 - tapUv.y)).r;\n" +
+                "  float nCoc = computeCoc(nDepth);\n" +
+                "  float w = mix(0.15, 1.0, smoothstep(0.0, 0.35, nCoc));\n" +
+                "  acc += texture2D(uTexSampler, tapUv) * w;\n" +
+                "  weightSum += w;\n" +
+                "}\n" +
                 "void main() {\n" +
                 "  if (uDepthEnabled < 0.5) {\n" +
                 "    gl_FragColor = texture2D(uTexSampler, vTexCoord);\n" +
@@ -518,17 +525,18 @@ class DepthBlurGlEffect(
                 "  vec2 radiusUv = uTexelSize * (centerCoc * 14.0);\n" +
                 "  vec4 acc = centerCol;\n" +
                 "  float weightSum = 1.0;\n" +
-                "  for (int i = 0; i < 12; i++) {\n" +
-                "    float fi = float(i);\n" +
-                "    float r = sqrt((fi + 0.5) / 12.0);\n" +
-                "    float theta = fi * 2.39996323;\n" +
-                "    vec2 tapUv = clamp(sampleUv + vec2(cos(theta), sin(theta)) * r * radiusUv, vec2(0.001), vec2(0.999));\n" +
-                "    float nDepth = texture2D(uDepthSampler, vec2(tapUv.x, 1.0 - tapUv.y)).r;\n" +
-                "    float nCoc = computeCoc(nDepth);\n" +
-                "    float w = mix(0.15, 1.0, smoothstep(0.0, 0.35, nCoc));\n" +
-                "    acc += texture2D(uTexSampler, tapUv) * w;\n" +
-                "    weightSum += w;\n" +
-                "  }\n" +
+                "  bokehTap(sampleUv, vec2(0.204124, 0.0), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(-0.260699, 0.238822), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.039904, -0.454688), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.328595, 0.428593), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(-0.603011, -0.106664), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.571225, -0.363367), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(-0.191064, 0.710747), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(-0.364379, -0.701590), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.790557, 0.288710), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(-0.822442, 0.339492), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.396472, -0.847237), radiusUv, acc, weightSum);\n" +
+                "  bokehTap(sampleUv, vec2(0.292982, 0.934074), radiusUv, acc, weightSum);\n" +
                 "  gl_FragColor = acc / max(weightSum, 0.0001);\n" +
                 "}\n"
 
